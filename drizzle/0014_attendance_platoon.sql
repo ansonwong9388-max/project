@@ -1,0 +1,3 @@
+ALTER TABLE "attendance_records" ADD COLUMN "platoon_id" smallint;--> statement-breakpoint
+ALTER TABLE "attendance_records" ADD CONSTRAINT "attendance_records_platoon_id_platoons_id_fk" FOREIGN KEY ("platoon_id") REFERENCES "public"."platoons"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "attendance_records_platoon_idx" ON "attendance_records" USING btree ("platoon_id","attendance_date");
