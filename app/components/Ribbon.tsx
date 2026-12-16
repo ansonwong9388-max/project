@@ -2,7 +2,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { motion, AnimatePresence, useScroll, useMotionValueEvent } from 'framer-motion'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { faHome, faUsers, faArrowUpRightDots, faRankingStar, faEllipsis, faSignOutAlt, faKey, faChevronDown, faIdCard } from '@fortawesome/free-solid-svg-icons'
+import { faHome, faUsers, faArrowUpRightDots, faRankingStar, faEllipsis, faSignOutAlt, faKey, faChevronDown, faIdCard, faAward, faUserCheck } from '@fortawesome/free-solid-svg-icons'
 import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { SITE_CONFIG } from '@/lib/constants'
@@ -16,19 +16,37 @@ interface RibbonProps {
     nav: NavAccess;
 }
 
+// 「Members」栏目底下的页面：Members 清单（要 users.view）、Platoons、Promotions（要升阶权限）、Awards
+type SectionLink = { name: string; href: string; icon: typeof faHome };
+const memberSection = (nav: NavAccess): SectionLink[] => [
+    ...(nav.users ? [{ name: 'Members', href: '/users', icon: faUsers }] : []),
+    { name: 'Platoons', href: '/platoons', icon: faRankingStar },
+    ...(nav.promote ? [{ name: 'Promotions', href: '/promotions', icon: faArrowUpRightDots }] : []),
+    { name: 'Awards', href: '/awards', icon: faAward },
+];
+const onPath = (pathname: string, href: string) => pathname === href || pathname.startsWith(href + '/');
+
 // 手机底部导航：按权限只显示真正能用的页面；其余（维护、个人资料、改密码、登出）放在 More
-type MobileItem = { name: string; icon: typeof faHome; path: string; match: string[] };
+type MobileItem = { name: string; icon: typeof faHome; path: string; match: string[]; group?: SectionLink[] };
 const mobileMenus = (nav: NavAccess): MobileItem[] => [
     { name: 'Home', icon: faHome, path: '/dashboard', match: ['/dashboard'] },
-    ...(nav.users ? [{ name: 'Members', icon: faUsers, path: '/users', match: ['/users'] }] : []),
-    { name: 'Platoons', icon: faRankingStar, path: '/platoons', match: ['/platoons'] },
-    ...(nav.promote ? [{ name: 'Promote', icon: faArrowUpRightDots, path: '/promotions', match: ['/promotions'] }] : []),
+    { name: 'Members', icon: faUsers, path: '/members', match: memberSection(nav).map((l) => l.href), group: memberSection(nav) },
     { name: 'More', icon: faEllipsis, path: '/settings', match: ['/settings', '/maintenance', '/profile'] },
 ]
 
 const MobileView = ({ items, active, pending, onNavigate }: { items: MobileItem[]; active: number; pending: number; onNavigate: (path: string) => void }) => {
+    const [groupOpen, setGroupOpen] = useState(false);
+    const navRef = useRef<HTMLElement>(null);
+    // 点外面关掉「Members」小菜单
+    useEffect(() => {
+        if (!groupOpen) return;
+        const onDown = (e: Event) => { if (navRef.current && !navRef.current.contains(e.target as Node)) setGroupOpen(false); };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('touchstart', onDown);
+        return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('touchstart', onDown); };
+    }, [groupOpen]);
     return (
-        <nav aria-label="Main" className="fixed bottom-0 inset-x-0 h-16 bg-transparent z-[9999] px-4 mb-2">
+        <nav ref={navRef} aria-label="Main" className="fixed bottom-0 inset-x-0 h-16 bg-transparent z-[9999] px-4 mb-2">
             <ul className="flex relative h-full w-full items-center">
                 {items.map((menu, i) => {
                     const isSelected = active === i;
@@ -36,7 +54,9 @@ const MobileView = ({ items, active, pending, onNavigate }: { items: MobileItem[
                         <li key={menu.path} className="flex-1 relative h-full">
                             <button
                                 type="button"
-                                onClick={() => onNavigate(menu.path)}
+                                onClick={() => { if (menu.group) setGroupOpen((o) => !o); else { setGroupOpen(false); onNavigate(menu.path); } }}
+                                aria-haspopup={menu.group ? 'menu' : undefined}
+                                aria-expanded={menu.group ? groupOpen : undefined}
                                 aria-label={menu.name}
                                 aria-current={isSelected ? 'page' : undefined}
                                 className="relative flex flex-col items-center justify-center w-full h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
@@ -64,6 +84,16 @@ const MobileView = ({ items, active, pending, onNavigate }: { items: MobileItem[
                                     <span className="absolute top-1 right-[calc(50%-18px)] min-w-4 h-4 px-1 rounded-full bg-amber-500 text-[10px] font-bold text-black grid place-items-center z-20" aria-label={`${pending} waiting for your confirmation`}>{pending}</span>
                                 )}
                             </button>
+                            {menu.group && groupOpen && (
+                                <div role="menu" className="absolute bottom-full mb-3 left-0 min-w-44 bg-surface border border-line rounded-xl shadow-2xl py-1.5 z-30">
+                                    {menu.group.map((l) => (
+                                        <button key={l.href} type="button" role="menuitem" onClick={() => { setGroupOpen(false); onNavigate(l.href); }}
+                                            className="w-full flex items-center gap-3 px-4 py-3 text-sm text-fg-2 hover:bg-subtle hover:text-fg">
+                                            <FontAwesomeIcon icon={l.icon} className="w-4" /> {l.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </li>
                     );
                 })}
@@ -71,6 +101,50 @@ const MobileView = ({ items, active, pending, onNavigate }: { items: MobileItem[
         </nav>
     );
 }
+// 电脑版：「Members」栏目的下拉清单（Members、Platoons、Promotions、Awards）
+const MembersMenu = ({ nav, pathname, className }: { nav: NavAccess; pathname: string; className: string }) => {
+    const [open, setOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+    const links = memberSection(nav);
+
+    useEffect(() => {
+        if (!open) return;
+        const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+    }, [open]);
+
+    return (
+        <div className="relative" ref={ref}>
+            <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} className={`${className} inline-flex items-center gap-2`}>
+                Members
+                <FontAwesomeIcon icon={faChevronDown} className={`text-[10px] transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+            </button>
+            <AnimatePresence>
+                {open && (
+                    <motion.div
+                        role="menu"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.18, ease: 'easeOut' }}
+                        className="absolute right-0 mt-3 w-56 bg-surface border border-line rounded-xl shadow-2xl overflow-hidden py-1.5 z-[60]"
+                    >
+                        {links.map((l) => (
+                            <Link key={l.href} href={l.href} role="menuitem" onClick={() => setOpen(false)}
+                                className={`flex items-center gap-3 px-4 py-2.5 text-sm transition-colors ${onPath(pathname, l.href) ? 'bg-violet-500/15 text-fg' : 'text-fg-2 hover:bg-subtle hover:text-fg'}`}>
+                                <FontAwesomeIcon icon={l.icon} className="w-4" /> {l.name}
+                            </Link>
+                        ))}
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+};
+
 // 电脑版：点 Maintenance 淡入一个下拉清单，点外面 / Esc / 选了项目就淡出
 const MaintenanceMenu = ({ nav, pathname, className }: { nav: NavAccess; pathname: string; className: string }) => {
     const [open, setOpen] = useState(false);
@@ -149,8 +223,8 @@ const WebView = ({ pathname, userName, nav }: { pathname: string; userName?: str
     }, []);
     const initials = (userName || 'U').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
-    const getLinkStyle = (path: string) => {
-        const isActive = pathname === path || pathname.startsWith(path + '/');
+    const getLinkStyle = (path: string | string[]) => {
+        const isActive = [path].flat().some((p) => onPath(pathname, p));
         return `px-4 py-1.5 text-sm rounded-full transition-all duration-300 ${
             isActive
                 ? "bg-gradient-to-r from-violet-500 to-indigo-500 text-white shadow-[0_0_15px_rgba(139,92,246,0.5)]"
@@ -170,9 +244,7 @@ const WebView = ({ pathname, userName, nav }: { pathname: string; userName?: str
                 </div>
 
                 <Link href="/dashboard" className={getLinkStyle('/dashboard')}>Dashboard</Link>
-                {nav.users && <Link href="/users" className={getLinkStyle('/users')}>Members</Link>}
-                {nav.promote && <Link href="/promotions" className={getLinkStyle('/promotions')}>Promotions</Link>}
-                <Link href="/platoons" className={getLinkStyle('/platoons')}>Platoons</Link>
+                <MembersMenu nav={nav} pathname={pathname} className={getLinkStyle(memberSection(nav).map((l) => l.href))} />
                 {nav.maintenance && <MaintenanceMenu nav={nav} pathname={pathname} className={getLinkStyle('/maintenance')} />}
 
                 <div className="h-6 w-[1px] bg-subtle-2 mx-2" />
@@ -209,6 +281,12 @@ const WebView = ({ pathname, userName, nav }: { pathname: string; userName?: str
                                         <Link href="/profile" onClick={() => setIsOpen(false)} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-fg-2 hover:bg-subtle hover:text-fg transition-colors">
                                             <FontAwesomeIcon icon={faIdCard} className="w-4" />
                                             My profile
+                                        </Link>
+                                    </li>
+                                    <li>
+                                        <Link href="/my-attendance" onClick={() => setIsOpen(false)} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-fg-2 hover:bg-subtle hover:text-fg transition-colors">
+                                            <FontAwesomeIcon icon={faUserCheck} className="w-4" />
+                                            My attendance
                                         </Link>
                                     </li>
                                     <li>

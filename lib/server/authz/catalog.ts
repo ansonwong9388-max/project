@@ -10,6 +10,7 @@ export const PERMISSIONS = {
   'users.view_sensitive': { module: 'users', description: 'View IC numbers and guardian contacts' },
   'platoons.manage': { module: 'platoons', description: 'Manage platoons, assign members and leaders (officers only)' },
   'platoons.score': { module: 'platoons', description: 'Record platoon activity scores (officers only)' },
+  'awards.manage': { module: 'awards', description: 'Create awards and give or revoke them (officers only)' },
   'permissions.manage': { module: 'permissions', description: 'Manage roles and permissions (needs Captain confirmation)' },
   'audit.view': { module: 'audit', description: 'View audit logs' },
 } as const;
@@ -17,5 +18,5 @@ export const PERMISSIONS = {
 export type PermissionSlug = keyof typeof PERMISSIONS;
 
 /** 只有军官（Officer 组别）才可能拥有的权限；军员就算被给了也不生效 */
-export const OFFICER_ONLY: readonly PermissionSlug[] = ['users.change_rank', 'users.reset_password', 'platoons.manage', 'platoons.score'];
+export const OFFICER_ONLY: readonly PermissionSlug[] = ['users.change_rank', 'users.reset_password', 'platoons.manage', 'platoons.score', 'awards.manage'];
 export const ALL_PERMISSIONS = Object.keys(PERMISSIONS) as PermissionSlug[];

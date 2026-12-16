@@ -106,6 +106,97 @@
       "when": 1795766174448,
       "tag": "0014_attendance_platoon",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796212990247,
+      "tag": "0015_awards",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796212991247,
+      "tag": "0016_awards_triggers",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797296939291,
+      "tag": "0017_awards_level",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797312391043,
+      "tag": "0018_awards_special",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797312664833,
+      "tag": "0019_awards_target",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797313029651,
+      "tag": "0020_awards_section",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797313898520,
+      "tag": "0021_awards_rebuild_add",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797313958172,
+      "tag": "0022_awards_rebuild_drop",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797315500785,
+      "tag": "0023_award_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797316563621,
+      "tag": "0024_award_target_requirements",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797319126929,
+      "tag": "0025_requirement_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797383376106,
+      "tag": "0026_award_officer_verified",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797386866325,
+      "tag": "0027_awards_category",
+      "breakpoints": true
     }
   ]
 }

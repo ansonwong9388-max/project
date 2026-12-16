@@ -376,3 +376,96 @@ export const attendanceRecords = pgTable('attendance_records', {
   index('attendance_records_user_idx').on(t.userId, t.attendanceDate),
   index('attendance_records_platoon_idx').on(t.platoonId, t.attendanceDate),
 ]);
+
+// ─── 奖项 ─────────────────────────────────────────────
+
+// 奖项清单（例如 Best Attendance）。不删除，只停用。
+export const awards = pgTable('awards', {
+  id: smallserial('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description'),
+  // 只有这个组别的成员能得奖；空 = 任何非军官组别。军官组别永远不能得奖
+  sectionId: smallint('section_id').references(() => sections.id, { onDelete: 'restrict' }),
+  // target = 必修的第一个奖（只能有一个）；achievement = 成就奖（每位成员可得 basic 和 advanced 两级）；specialised = 专项奖（没有级别）
+  kind: text('kind').default('achievement').notNull(),
+  // 手册里的 7 个分类：service / special（专项奖）、compulsory（Target）、interest / adventure / community / physical（成就奖 Group A–D）。kind 由分类决定
+  category: text('category').default('interest').notNull(),
+  // true = 有详情页：达标条件由军官为每位成员勾选，条件全部完成才能颁发（Target 永远是 true）
+  officerVerified: boolean('officer_verified').default(false).notNull(),
+  sortOrder: smallint('sort_order').default(0).notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
+  ...timestamps,
+}, (t) => [
+  check('awards_kind_ck', sql`${t.kind} in ('target', 'achievement', 'specialised')`),
+  check('awards_category_ck', sql`${t.category} in ('service', 'special', 'compulsory', 'interest', 'adventure', 'community', 'physical')`),
+  uniqueIndex('awards_single_target_uq').on(t.kind).where(sql`${t.kind} = 'target'`),
+  uniqueIndex('awards_name_lower_uq').on(sql`lower(${t.name})`),
+]);
+
+// 颁发给成员的奖项。不删除：收回 = 写入 revoked_at / revoked_by / revoke_reason（数据库触发器保证）
+export const memberAwards = pgTable('member_awards', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  awardId: smallint('award_id').notNull().references(() => awards.id, { onDelete: 'restrict' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  awardedOn: date('awarded_on').notNull(),
+  // 只有 achievement 奖才有：basic / advanced
+  level: text('level'),
+  note: text('note'),
+  awardedBy: uuid('awarded_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokedBy: uuid('revoked_by').references(() => users.id, { onDelete: 'restrict' }),
+  revokeReason: text('revoke_reason'),
+  ...timestamps,
+}, (t) => [
+  index('member_awards_user_idx').on(t.userId, t.awardedOn),
+  index('member_awards_award_idx').on(t.awardId, t.awardedOn),
+  check('member_awards_level_ck', sql`${t.level} is null or ${t.level} in ('basic', 'advanced')`),
+  check('member_awards_revoke_ck', sql`(${t.revokedAt} is null) = (${t.revokedBy} is null) and (${t.revokedAt} is null) = (${t.revokeReason} is null)`),
+]);
+
+// 成就奖每一级的达标条件（例如 Basic 的各项要求）。不删除，只停用。
+export const awardRequirements = pgTable('award_requirements', {
+  id: smallserial('id').primaryKey(),
+  awardId: smallint('award_id').notNull().references(() => awards.id, { onDelete: 'restrict' }),
+  level: text('level').notNull(), // basic | advanced（成就奖）；target（Target Award）
+  text: text('text').notNull(),
+  sortOrder: smallint('sort_order').default(0).notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
+  ...timestamps,
+}, (t) => [
+  index('award_requirements_award_idx').on(t.awardId, t.level),
+  check('award_requirements_level_ck', sql`${t.level} in ('basic', 'advanced', 'target')`),
+]);
+
+// Senior 自己提出的奖项申请（证明文件以后再做）。批准时才会写入 member_awards。
+export const awardProposals = pgTable('award_proposals', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  awardId: smallint('award_id').notNull().references(() => awards.id, { onDelete: 'restrict' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  level: text('level').notNull(), // basic | advanced | target
+  status: text('status').default('pending').notNull(), // pending | approved | rejected | cancelled
+  requirementIds: jsonb('requirement_ids').$type<number[]>().default(sql`'[]'::jsonb`).notNull(),
+  note: text('note'),
+  decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'restrict' }),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  decisionNote: text('decision_note'),
+  memberAwardId: uuid('member_award_id').references(() => memberAwards.id, { onDelete: 'restrict' }),
+  ...timestamps,
+}, (t) => [
+  index('award_proposals_user_idx').on(t.userId, t.createdAt),
+  index('award_proposals_status_idx').on(t.status, t.createdAt),
+  uniqueIndex('award_proposals_pending_uq').on(t.userId, t.awardId, t.level).where(sql`${t.status} = 'pending'`),
+  check('award_proposals_level_ck', sql`${t.level} in ('basic', 'advanced', 'target')`),
+  check('award_proposals_status_ck', sql`${t.status} in ('pending', 'approved', 'rejected', 'cancelled')`),
+]);
+
+// 成员完成了哪些达标条件（Target Award 的条件由 Captain / Superadmin / 获委派军官勾选）。不删除：取消勾选 = done=false。
+export const memberRequirementProgress = pgTable('member_requirement_progress', {
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  requirementId: smallint('requirement_id').notNull().references(() => awardRequirements.id, { onDelete: 'restrict' }),
+  done: boolean('done').default(true).notNull(),
+  updatedBy: uuid('updated_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  primaryKey({ name: 'member_requirement_progress_pk', columns: [t.userId, t.requirementId] }),
+]);

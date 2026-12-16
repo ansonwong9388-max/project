@@ -8,6 +8,7 @@ import { platoons, ranks, sections, users } from '@/lib/db/schema';
 import { requireUser } from '@/lib/server/auth/session';
 import { can, memberScope } from '@/lib/server/authz';
 import { pendingRequestCount } from '@/lib/server/access/service';
+import { platoonAttendanceToday } from '@/lib/server/attendance/service';
 import { scoreboard } from '@/lib/server/platoons/service';
 import { ageUpCandidates, listUsers } from '@/lib/server/users/service';
 import { RankBadge, SectionBadge } from '@/app/components/ui';
@@ -39,7 +40,7 @@ export default async function Dashboard() {
     user.isCaptain || user.isSuperadmin ? Promise.resolve(true) : can(user, 'permissions.manage'),
   ]);
   const scope = canView || canPromote ? await memberScope(user) : null;
-  const [me, board, members, ageUp, pending] = await Promise.all([
+  const [me, board, members, ageUp, pending, attendToday] = await Promise.all([
     db
       .select({ section: sections.name, rank: ranks.name, platoonId: users.platoonId, platoon: platoons.name, platoonRole: users.platoonRole })
       .from(users)
@@ -52,6 +53,7 @@ export default async function Dashboard() {
     canView && scope ? listUsers({ status: 'active', page: 1, pageSize: 1 }, { canSearchIc: false, scope }).then((d) => d.total) : null,
     canPromote && scope ? ageUpCandidates(scope).then((a) => a.groups.reduce((n, g) => n + g.total, 0)) : null,
     canAccess ? pendingRequestCount(user) : 0,
+    platoonAttendanceToday(user),
   ]);
   const mine = me?.platoonId ? board.ranking.find((p) => p.id === me.platoonId) : undefined;
   const top = board.ranking.slice(0, 3);
@@ -99,6 +101,43 @@ export default async function Dashboard() {
           </div>
         </section>
       )}
+
+      {attendToday && (() => {
+        const rows = board.ranking.filter((p) => p.isActive).map((p) => ({ id: p.id, name: p.name, t: attendToday.byPlatoon[p.id] }));
+        const sum = { present: 0, late: 0, absent: 0 };
+        for (const r of rows) if (r.t) { sum.present += r.t.present; sum.late += r.t.late; sum.absent += r.t.absent; }
+        return (
+          <section aria-labelledby="dash-attendance" className="card">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <h2 id="dash-attendance" className="text-lg font-semibold">Attendance today <span className="text-sm font-normal text-muted">{attendToday.date}</span></h2>
+              <Link href="/attendance" className="back-link">Take attendance <FontAwesomeIcon icon={faChevronRight} /></Link>
+            </div>
+            <dl className="grid grid-cols-3 gap-3 mb-4 text-center">
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 py-3"><dd className="text-2xl font-bold tabular-nums text-emerald-300">{sum.present}</dd><dt className="text-xs text-muted">Present</dt></div>
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 py-3"><dd className="text-2xl font-bold tabular-nums text-amber-300">{sum.late}</dd><dt className="text-xs text-muted">Late</dt></div>
+              <div className="rounded-xl bg-red-500/10 border border-red-500/30 py-3"><dd className="text-2xl font-bold tabular-nums text-red-300">{sum.absent}</dd><dt className="text-xs text-muted">Absent</dt></div>
+            </dl>
+            {rows.length > 0 && (
+              <ul className="divide-y divide-line-soft">
+                {rows.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+                    <Link href={`/attendance?platoon=${r.id}`} className="flex-1 min-w-32 truncate hover:underline">{r.name}</Link>
+                    {r.t ? (
+                      <span className="flex gap-3 text-sm tabular-nums">
+                        <span className="text-emerald-300"><b>{r.t.present}</b> present</span>
+                        <span className="text-amber-300"><b>{r.t.late}</b> late</span>
+                        <span className="text-red-300"><b>{r.t.absent}</b> absent</span>
+                      </span>
+                    ) : (
+                      <span className="text-sm text-muted">Not taken yet</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })()}
 
       <section aria-labelledby="dash-board" className="card">
         <div className="flex items-center justify-between gap-3 mb-3">

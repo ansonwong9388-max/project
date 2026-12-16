@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { faLock, faUserSlash } from '@fortawesome/free-solid-svg-icons';
 import { requireUser } from '@/lib/server/auth/session';
+import { can } from '@/lib/server/authz';
 import { AppError } from '@/lib/server/errors';
 import { getAttendance, isAttendanceDate, todayMy } from '@/lib/server/attendance/service';
 import { StateCard } from '@/app/components/ui';
@@ -20,6 +21,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const today = todayMy();
   const date = isAttendanceDate(sp.date) ? sp.date : today;
   const platoon = typeof sp.platoon === 'string' ? sp.platoon : undefined;
+  const canViewMembers = await can(user, 'users.view');
   let data;
   try {
     data = await getAttendance(user, date, platoon);
@@ -36,7 +38,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   return (
     <>
       {canGenerateAttendanceReport(user) && <div className="max-w-6xl mx-auto"><ReportForm today={today} /></div>}
-      <AttendanceTable key={`${date}:${data.platoon?.id ?? ''}`} date={date} today={today} {...data} />
+      <AttendanceTable canViewMembers={canViewMembers} key={`${date}:${data.platoon?.id ?? ''}`} date={date} today={today} {...data} />
     </>
   );
 }

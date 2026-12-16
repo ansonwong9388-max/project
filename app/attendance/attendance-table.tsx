@@ -4,7 +4,8 @@ import { useEffect, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faChevronLeft, faLock, faRotateLeft, faUserCheck } from '@fortawesome/free-solid-svg-icons';
+import { faCircleCheck, faChevronLeft, faLock, faRotateLeft, faUserCheck } from '@fortawesome/free-solid-svg-icons';
+import { AnimatePresence, motion } from 'framer-motion';
 import { saveAttendanceAction } from '@/app/actions/attendance';
 import { ErrorBanner, StateCard, SubmitLabel } from '@/app/components/ui';
 import type { AttendanceStatus, RosterRow } from '@/lib/server/attendance/service';
@@ -17,15 +18,22 @@ const MARKS: { key: Mark; label: string; short: string; on: string }[] = [
   { key: 'absent', label: 'Absent', short: 'A', on: 'bg-red-500 text-white border-red-400' },
 ];
 
-type Props = { date: string; today: string; roster: RosterRow[]; saved: Record<string, Mark>; platoon: { id: number; name: string } | null; canMarkAny: boolean };
+type Props = { date: string; today: string; roster: RosterRow[]; saved: Record<string, Mark>; platoon: { id: number; name: string } | null; canMarkAny: boolean; canViewMembers?: boolean };
 
-export default function AttendanceTable({ date, today, roster, saved, platoon, canMarkAny }: Props) {
+export default function AttendanceTable({ date, today, roster, saved, platoon, canMarkAny, canViewMembers = false }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
   // 只记还没储存的改动；null = 清掉
   const [edits, setEdits] = useState<Record<string, Mark | null>>({});
   const [error, setError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  // 储存成功的弹出提示，3 秒后自动消失
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const markOf = (id: string): Mark | null => (id in edits ? edits[id] : saved[id] ?? null);
   const changes = roster
@@ -58,6 +66,7 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
     start(async () => {
       setError(null);
       setJustSaved(false);
+      const n = changes.length;
       const res = await saveAttendanceAction(date, changes);
       start(() => {
         if (!res.ok) {
@@ -68,6 +77,7 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
         }
         setEdits({});
         setJustSaved(true);
+        setToast(`Attendance saved (${n} change${n === 1 ? '' : 's'})`);
       });
     });
 
@@ -82,9 +92,15 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
     <div className="max-w-6xl mx-auto">
       <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
         <div>
-          <Link href={platoon ? '/platoons' : '/users'} className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> {platoon ? 'Platoons' : 'Members'}</Link>
+          {platoon ? (
+            <Link href="/platoons" className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> Platoons</Link>
+          ) : canViewMembers ? (
+            <Link href="/users" className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> Members</Link>
+          ) : (
+            <Link href="/dashboard" className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> Back to dashboard</Link>
+          )}
           <h1 className="text-xl md:text-2xl font-bold tracking-tight">Attendance{platoon ? ` - ${platoon.name}` : ''}</h1>
-          <p className="text-sm text-muted">{canMarkAny ? 'Mark each active member for the selected date.' : 'Only platoon leaders and officers can change attendance.'}</p>
+          <p className="text-sm text-muted">{canMarkAny ? 'Mark attendance for the selected date. Members you cannot change are locked.' : 'You can view attendance. Only platoon leaders and officers can change it.'}</p>
         </div>
         <label className="flex flex-col text-xs text-muted gap-1 max-md:w-full">
           Date
@@ -93,6 +109,22 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
       </div>
 
       <ErrorBanner message={error} />
+
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            transition={{ duration: 0.2 }}
+            className="fixed top-4 left-1/2 -translate-x-1/2 z-[10001] flex items-center gap-2 rounded-xl border border-emerald-400/40 bg-surface px-4 py-3 text-sm font-medium shadow-2xl"
+          >
+            <FontAwesomeIcon icon={faCircleCheck} className="text-emerald-400" /> {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {roster.length === 0 ? (
         <StateCard icon={faUserCheck} title="No members to mark" text={platoon ? 'This platoon has no active members you can see.' : 'There are no active members you can see.'} />

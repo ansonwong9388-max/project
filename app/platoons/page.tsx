@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { requireUser } from '@/lib/server/auth/session';
 import { can } from '@/lib/server/authz';
 import { scoreboard } from '@/lib/server/platoons/service';
-import { markScope, platoonAttendance } from '@/lib/server/attendance/service';
+import { markScope, platoonAttendance, viewsAll } from '@/lib/server/attendance/service';
 import ScoreboardView from './scoreboard';
 
 export const metadata: Metadata = { title: 'Platoon scoreboard - BB6th Sibu' };
@@ -12,6 +12,6 @@ export default async function PlatoonsPage({ searchParams }: { searchParams: Pro
   const user = await requireUser();
   const { year } = await searchParams;
   const [data, canScore, canManage, attendance, marks] = await Promise.all([scoreboard(year), can(user, 'platoons.score'), can(user, 'platoons.manage'), platoonAttendance(user, year), markScope(user)]);
-  const attendFor = marks === 'all' ? 'all' : marks ? [marks.platoonId] : [];
+  const attendFor = viewsAll(marks) ? 'all' : marks ? [marks.platoonId] : [];
   return <ScoreboardView data={data} canScore={canScore} canManage={canManage} attendance={attendance} attendFor={attendFor} />;
 }

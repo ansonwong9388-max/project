@@ -127,7 +127,7 @@ export default function ScoreboardView({ data, canScore, canManage = false, atte
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             {!a.voided && (
                               <>
-                                <button className="h-8 w-8 rounded-lg text-muted hover:bg-subtle-2 hover:text-fg" aria-label={`Edit ${a.name}`} onClick={() => openEdit(a)}><FontAwesomeIcon icon={faPen} /></button>
+                                <button className="h-8 w-8 rounded-lg text-muted hover:bg-subtle-2 hover:text-fg" aria-label={`Edit marks for ${a.name}`} title="Edit marks" onClick={() => openEdit(a)}><FontAwesomeIcon icon={faPen} /></button>
                                 <button className="h-8 w-8 rounded-lg text-red-400 hover:bg-red-500/10" aria-label={`Void ${a.name}`} onClick={() => { setError(null); setFields({}); setVoidReason(''); setVoiding(a); }}><FontAwesomeIcon icon={faBan} /></button>
                               </>
                             )}
@@ -147,7 +147,7 @@ export default function ScoreboardView({ data, canScore, canManage = false, atte
         open={!!form}
         onClose={() => setForm(null)}
         pending={busy}
-        title={form?.id ? 'Edit activity' : 'Add activity'}
+        title="Edit marks"
         body="Leave a platoon empty if it did not take part. Use 0 to clear a score."
         footer={
           <>

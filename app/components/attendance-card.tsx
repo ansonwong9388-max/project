@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { MemberAttendance } from '@/lib/server/attendance/service';
 
 const MARK: Record<string, { label: string; cls: string }> = {
@@ -38,6 +39,7 @@ export default function AttendanceCard({ a, title = 'Attendance' }: { a: MemberA
           )}
         </>
       )}
+      {title === 'My attendance' && <Link href="/my-attendance" className="mt-3 inline-block text-sm font-medium text-violet-300 hover:text-violet-200">View full record</Link>}
     </section>
   );
 }

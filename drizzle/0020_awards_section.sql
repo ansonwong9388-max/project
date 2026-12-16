@@ -1,0 +1,2 @@
+ALTER TABLE "awards" ADD COLUMN "section_id" smallint;--> statement-breakpoint
+ALTER TABLE "awards" ADD CONSTRAINT "awards_section_id_sections_id_fk" FOREIGN KEY ("section_id") REFERENCES "public"."sections"("id") ON DELETE restrict ON UPDATE no action;
