@@ -7,12 +7,15 @@ import { faAward, faCheck, faTrophy } from '@fortawesome/free-solid-svg-icons';
 import { giveAwardAction, setRequirementDoneAction } from '@/app/actions/awards';
 import { ErrorBanner, Field, FlagBadge, Select } from '@/app/components/ui';
 import { SubmitLabel } from '@/app/components/ui';
+import { TIERS, TIER_LABEL, isTier } from '@/lib/awards/tiers';
+import { isFoundersAward } from '@/lib/awards/founder';
+import { PRESIDENT_REQUIREMENTS, isPresidentsAward } from '@/lib/awards/president';
 import type { AwardList, GiveCandidate, HeldAll } from '@/lib/server/awards/service';
 import type { RequirementRow } from '@/lib/server/awards/proposals';
 
 type Props = {
   award: AwardList[number];
-  initialLevel: 'basic' | 'advanced';
+  initialLevel: 'basic' | 'advanced' | 'bronze' | 'silver' | 'gold';
   preselect: string | null;
   candidates: GiveCandidate[];
   held: HeldAll[];
@@ -26,7 +29,7 @@ const today = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 1
 export default function GiveDetailView({ award, initialLevel, preselect, candidates, held, requirements, progress, canTick }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
-  const [level, setLevel] = useState<'basic' | 'advanced'>(initialLevel);
+  const [level, setLevel] = useState<'basic' | 'advanced' | 'bronze' | 'silver' | 'gold'>(initialLevel);
   const [date, setDate] = useState(today());
   const [note, setNote] = useState('');
   const [search, setSearch] = useState('');
@@ -37,9 +40,12 @@ export default function GiveDetailView({ award, initialLevel, preselect, candida
 
   const isTarget = award.kind === 'target';
   const isAchievement = award.kind === 'achievement';
-  const reqLevel = isTarget ? 'target' : level;
-  const levelLabel = isTarget ? 'Target' : isAchievement ? (level === 'basic' ? 'Basic' : 'Advanced') : null;
-  const reqs = award.officerVerified && award.kind !== 'specialised' ? requirements.filter((r) => r.level === reqLevel) : [];
+  const isTiered = award.kind === 'specialised' && award.tiered;
+  const reqLevel = isTarget || !(isTiered || isAchievement) ? 'target' : level;
+  const levelLabel = isTarget ? 'Target' : isTier(level) && isTiered ? TIER_LABEL[level] : isAchievement ? (level === 'basic' ? 'Basic' : 'Advanced') : null;
+  // 分级专项奖的条件只是参考，不需要逐个勾选
+  const reqs = award.officerVerified && (award.kind !== 'specialised' || isFoundersAward(award.name)) ? requirements.filter((r) => r.level === reqLevel) : [];
+  const shownReqs = isTiered ? requirements.filter((r) => r.level === level) : reqs;
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -54,13 +60,13 @@ export default function GiveDetailView({ award, initialLevel, preselect, candida
           if (!mine.some((h) => h.kind === 'target')) reason = 'Needs Target Award first';
           else if (level === 'advanced' && !mine.some((h) => h.awardId === award.id && h.level === 'basic')) reason = 'Needs Basic first';
         }
-        if (!reason && !(award.kind === 'specialised') && mine.some((h) => h.awardId === award.id && h.level === (isTarget ? null : level))) reason = 'Already has it';
+        if (!reason && (!(award.kind === 'specialised') || isTiered) && mine.some((h) => h.awardId === award.id && h.level === (isTarget ? null : level))) reason = 'Already has it';
         if (!reason && reqs.length && doneN < reqs.length) reason = `Requirements ${doneN}/${reqs.length}`;
         return { c, reason, doneIds, doneN };
       })
       .sort((a, b) => Number(!!a.reason) - Number(!!b.reason) || a.c.fullName.localeCompare(b.c.fullName))
       .slice(0, 300);
-  }, [award, candidates, held, progress, reqs, level, isAchievement, isTarget, search]);
+  }, [award, candidates, held, progress, reqs, level, isAchievement, isTarget, isTiered, search]);
 
   // 从成员那一行的 Give 进来：只预选能给的那位
   const [seeded, setSeeded] = useState(false);
@@ -85,7 +91,7 @@ export default function GiveDetailView({ award, initialLevel, preselect, candida
   const give = () =>
     start(async () => {
       reset();
-      const res = await giveAwardAction({ awardId: award.id, userIds: ids, awardedOn: date, note, level: isAchievement ? level : undefined });
+      const res = await giveAwardAction({ awardId: award.id, userIds: ids, awardedOn: date, note, level: isAchievement || isTiered ? level : undefined });
       if (!res.ok) { setError(res.message ?? 'Something went wrong.'); setFields(res.fieldErrors ?? {}); return; }
       setDone(`${award.name}${levelLabel ? ` (${levelLabel})` : ''} given to ${ids.length} member(s).`);
       setIds([]);
@@ -113,15 +119,24 @@ export default function GiveDetailView({ award, initialLevel, preselect, candida
           {isAchievement && (
             <Select label="Level" name="level" value={level} onChange={(v) => { setLevel(v === 'advanced' ? 'advanced' : 'basic'); setIds([]); reset(); }} options={[{ value: 'basic', label: 'Basic' }, { value: 'advanced', label: 'Advanced (needs Basic first)' }]} error={fields.level} required onPage />
           )}
+          {isTiered && (
+            <Select label="Level" name="level" value={level} onChange={(v) => { setLevel(isTier(v) ? v : 'bronze'); setIds([]); reset(); }} options={TIERS.map((t) => ({ value: t, label: TIER_LABEL[t] }))} error={fields.level} required onPage />
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Date awarded" name="awardedOn" type="date" value={date} onChange={setDate} error={fields.awardedOn} required onPage />
             <Field label="Note (optional)" name="note" value={note} onChange={setNote} error={fields.note} maxLength={300} onPage />
           </div>
-          {reqs.length > 0 && (
+          {isPresidentsAward(award.name) && (
+            <div>
+              <p className="text-sm font-medium mb-1">Requirements (checked automatically from the member&apos;s profile and awards)</p>
+              <ol className="text-sm text-fg-2 space-y-2">{PRESIDENT_REQUIREMENTS.map((t, i) => <li key={t} className="flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2"><span className="w-5 shrink-0 text-muted">{i + 1}.</span><span className="break-words">{t}</span></li>)}</ol>
+            </div>
+          )}
+          {shownReqs.length > 0 && (
             <div>
               <p className="text-sm font-medium mb-1">Requirements for {levelLabel}</p>
-              <ol className="list-decimal pl-5 text-sm text-fg-2 space-y-1">{reqs.map((r) => <li key={r.id} className="break-words">{r.text}</li>)}</ol>
-              <p className="text-xs text-muted mt-1">A member is ready only when every requirement is ticked.{canTick ? ' Click a numbered box beside a member to tick it, click again to clear.' : ' Only the Captain or Superadmin can tick these.'}</p>
+              <ol className="list-decimal pl-5 text-sm text-fg-2 space-y-1">{shownReqs.map((r) => <li key={r.id} className="break-words">{r.text}</li>)}</ol>
+              {!isTiered && <p className="text-xs text-muted mt-1">A member is ready only when every requirement is ticked.{canTick ? ' Click a numbered box beside a member to tick it, click again to clear.' : ' Only the Captain or Superadmin can tick these.'}</p>}
             </div>
           )}
         </section>

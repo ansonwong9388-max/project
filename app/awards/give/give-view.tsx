@@ -1,11 +1,13 @@
 'use client';
 
+import { isFoundersAward } from '@/lib/awards/founder';
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faTrophy } from '@fortawesome/free-solid-svg-icons';
 import { giveAwardAction } from '@/app/actions/awards';
 import { ErrorBanner, Field, FlagBadge, Select, StateCard, SubmitLabel } from '@/app/components/ui';
+import { TIERS, TIER_LABEL, isTier, type Tier } from '@/lib/awards/tiers';
 import type { AwardList, GiveCandidate, HeldAll } from '@/lib/server/awards/service';
 import type { RequirementRow } from '@/lib/server/awards/proposals';
 
@@ -22,7 +24,7 @@ export default function GiveView({ awards, candidates, held, requirements, progr
   const router = useRouter();
   const [busy, start] = useTransition();
   const [awardId, setAwardId] = useState('');
-  const [level, setLevel] = useState<'basic' | 'advanced'>('basic');
+  const [level, setLevel] = useState<'basic' | 'advanced' | Tier>('basic');
   const [date, setDate] = useState(today());
   const [note, setNote] = useState('');
   const [search, setSearch] = useState('');
@@ -33,13 +35,14 @@ export default function GiveView({ awards, candidates, held, requirements, progr
 
   const award = awards.find((a) => String(a.id) === awardId);
   const kind = award?.kind;
-  const reqLevel = kind === 'target' ? 'target' : level;
+  const isTiered = !!award && award.kind === 'specialised' && award.tiered;
+  const reqLevel = kind === 'target' || (kind === 'specialised' && !isTiered) ? 'target' : level;
 
   // 每位候选成员对当前奖项 / 级别的状态：能不能给、不能给的原因
   const rows = useMemo(() => {
     if (!award) return [];
     const q = search.trim().toLowerCase();
-    const reqs = award.officerVerified && award.kind !== 'specialised' ? requirements.filter((r) => r.awardId === award.id && r.level === reqLevel) : [];
+    const reqs = award.officerVerified && (award.kind !== 'specialised' || isFoundersAward(award.name)) ? requirements.filter((r) => r.awardId === award.id && r.level === reqLevel) : [];
     return candidates
       .filter((c) => (award.sectionId === null || c.sectionId === award.sectionId) && (!q || c.fullName.toLowerCase().includes(q)))
       .map((c) => {
@@ -49,7 +52,7 @@ export default function GiveView({ awards, candidates, held, requirements, progr
           if (!mine.some((h) => h.kind === 'target')) reason = 'Needs Target Award first';
           else if (level === 'advanced' && !mine.some((h) => h.awardId === award.id && h.level === 'basic')) reason = 'Needs Basic first';
         }
-        if (!reason && award.kind !== 'specialised' && mine.some((h) => h.awardId === award.id && h.level === (award.kind === 'target' ? null : level))) reason = 'Already has it';
+        if (!reason && (award.kind !== 'specialised' || award.tiered) && mine.some((h) => h.awardId === award.id && h.level === (award.kind === 'target' ? null : level))) reason = 'Already has it';
         const doneN = reqs.filter((r) => progress.some((p) => p.userId === c.id && p.requirementId === r.id)).length;
         if (!reason && reqs.length && doneN < reqs.length) reason = `Requirements ${doneN}/${reqs.length}`;
         return { c, reason };
@@ -65,7 +68,7 @@ export default function GiveView({ awards, candidates, held, requirements, progr
   const give = () =>
     start(async () => {
       reset();
-      const res = await giveAwardAction({ awardId: Number(awardId), userIds: ids, awardedOn: date, note, level: kind === 'achievement' ? level : undefined });
+      const res = await giveAwardAction({ awardId: Number(awardId), userIds: ids, awardedOn: date, note, level: kind === 'achievement' || isTiered ? level : undefined });
       if (!res.ok) { setError(res.message ?? 'Something went wrong.'); setFields(res.fieldErrors ?? {}); return; }
       setDone(`Awarded to ${ids.length} member(s).`);
       setIds([]);
@@ -88,9 +91,12 @@ export default function GiveView({ awards, candidates, held, requirements, progr
       {done && <p role="status" className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">{done}</p>}
 
       <div className="card p-4 flex flex-col gap-4">
-        <Select label="Award" name="awardId" value={awardId} onChange={(v) => { setAwardId(v); setIds([]); reset(); }} options={awards.map((a) => ({ value: String(a.id), label: a.name }))} error={fields.awardId} required onPage />
+        <Select label="Award" name="awardId" value={awardId} onChange={(v) => { setAwardId(v); setLevel(awards.find((a) => String(a.id) === v)?.tiered ? 'bronze' : 'basic'); setIds([]); reset(); }} options={awards.map((a) => ({ value: String(a.id), label: a.name }))} error={fields.awardId} required onPage />
         {kind === 'achievement' && (
           <Select label="Level" name="level" value={level} onChange={(v) => { setLevel(v === 'advanced' ? 'advanced' : 'basic'); setIds([]); }} options={[{ value: 'basic', label: 'Basic' }, { value: 'advanced', label: 'Advanced (needs Basic first)' }]} error={fields.level} required onPage />
+        )}
+        {isTiered && (
+          <Select label="Level" name="level" value={level} onChange={(v) => { setLevel(isTier(v) ? v : 'bronze'); setIds([]); }} options={TIERS.map((t) => ({ value: t, label: TIER_LABEL[t] }))} error={fields.level} required onPage />
         )}
         {award && (
           <>

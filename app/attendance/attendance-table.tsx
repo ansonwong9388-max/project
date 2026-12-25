@@ -18,15 +18,21 @@ const MARKS: { key: Mark; label: string; short: string; on: string }[] = [
   { key: 'absent', label: 'Absent', short: 'A', on: 'bg-red-500 text-white border-red-400' },
 ];
 
-type Props = { date: string; today: string; roster: RosterRow[]; saved: Record<string, Mark>; platoon: { id: number; name: string } | null; canMarkAny: boolean; canViewMembers?: boolean };
+// 分组标签；General 放最后，包含所有人
+const GROUPS = ['Junior', 'Senior', 'Officer', 'General'] as const;
+type Group = (typeof GROUPS)[number];
+const inGroup = (r: RosterRow, g: Group) => g === 'General' || r.sectionName === g;
 
-export default function AttendanceTable({ date, today, roster, saved, platoon, canMarkAny, canViewMembers = false }: Props) {
+type Props = { date: string; today: string; roster: RosterRow[]; saved: Record<string, Mark>; platoon: { id: number; name: string } | null; canMarkAny: boolean };
+
+export default function AttendanceTable({ date, today, roster, saved, platoon, canMarkAny }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
   // 只记还没储存的改动；null = 清掉
   const [edits, setEdits] = useState<Record<string, Mark | null>>({});
   const [error, setError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [group, setGroup] = useState<Group>('General');
   // 储存成功的弹出提示，3 秒后自动消失
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
@@ -54,8 +60,9 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
     setEdits((cur) => ({ ...cur, ...next }));
   };
   const setMark = (id: string, m: Mark) => edit({ [id]: markOf(id) === m ? null : m });
-  // 只改自己能点的人
-  const setAll = (m: Mark | null) => edit(Object.fromEntries(roster.filter((r) => r.editable).map((r) => [r.id, m])));
+  const shown = roster.filter((r) => inGroup(r, group));
+  // 只改目前标签里自己能点的人
+  const setAll = (m: Mark | null) => edit(Object.fromEntries(shown.filter((r) => r.editable).map((r) => [r.id, m])));
   const hrefFor = (d: string) => `/attendance?date=${d}${platoon ? `&platoon=${platoon.id}` : ''}`;
   const changeDate = (d: string) => {
     if (d === date || d < '2000-01-01' || d > today) return;
@@ -82,23 +89,17 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
     });
 
   const counts = { present: 0, late: 0, absent: 0 };
-  for (const r of roster) {
+  for (const r of shown) {
     const m = markOf(r.id);
     if (m) counts[m]++;
   }
-  const unmarked = roster.length - counts.present - counts.late - counts.absent;
+  const unmarked = shown.length - counts.present - counts.late - counts.absent;
 
   return (
     <div className="max-w-6xl mx-auto">
       <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
         <div>
-          {platoon ? (
-            <Link href="/platoons" className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> Platoons</Link>
-          ) : canViewMembers ? (
-            <Link href="/users" className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> Members</Link>
-          ) : (
-            <Link href="/dashboard" className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> Back to dashboard</Link>
-          )}
+          {platoon && <Link href="/attendance" className="back-link"><FontAwesomeIcon icon={faChevronLeft} /> Attendance</Link>}
           <h1 className="text-xl md:text-2xl font-bold tracking-tight">Attendance{platoon ? ` - ${platoon.name}` : ''}</h1>
           <p className="text-sm text-muted">{canMarkAny ? 'Mark attendance for the selected date. Members you cannot change are locked.' : 'You can view attendance. Only platoon leaders and officers can change it.'}</p>
         </div>
@@ -130,6 +131,19 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
         <StateCard icon={faUserCheck} title="No members to mark" text={platoon ? 'This platoon has no active members you can see.' : 'There are no active members you can see.'} />
       ) : (
         <section className="rounded-2xl bg-black text-white border border-neutral-800 overflow-hidden" aria-label={`Attendance for ${date}`}>
+          <div className="flex flex-wrap gap-2 px-4 py-3 border-b border-neutral-800" role="group" aria-label="Filter by section">
+            {GROUPS.map((g) => (
+              <button
+                key={g}
+                type="button"
+                aria-pressed={group === g}
+                onClick={() => setGroup(g)}
+                className={`px-3 min-h-9 rounded-lg border text-sm font-medium tabular-nums ${group === g ? 'bg-white text-black border-white' : 'border-neutral-700 text-neutral-400 hover:bg-neutral-900 hover:text-white'}`}
+              >
+                {g} ({roster.filter((r) => inGroup(r, g)).length})
+              </button>
+            ))}
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
             <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
               <div><dt className="inline text-neutral-400">Present </dt><dd className="inline font-semibold text-emerald-400">{counts.present}</dd></div>
@@ -161,7 +175,10 @@ export default function AttendanceTable({ date, today, roster, saved, platoon, c
                 </tr>
               </thead>
               <tbody>
-                {roster.map((r, i) => {
+                {shown.length === 0 && (
+                  <tr className="border-t border-neutral-800"><td colSpan={5} className="px-4 py-6 text-center text-neutral-500">No {group} members to show.</td></tr>
+                )}
+                {shown.map((r, i) => {
                   const m = markOf(r.id);
                   return (
                     <tr key={r.id} className="border-t border-neutral-800 hover:bg-neutral-900/60">

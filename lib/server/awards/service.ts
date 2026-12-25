@@ -8,7 +8,10 @@ import { auditSnapshot, writeAudit } from '@/lib/server/audit';
 import { AppError, forbidden } from '@/lib/server/errors';
 import type { RequestMeta } from '@/lib/server/request';
 import { cleanName } from '@/lib/validation/text';
-import { AWARD_CATEGORIES, CATEGORY_KIND, kindFor, type AwardCategory } from '@/lib/awards/categories';
+import { isTier, TIERS, type Tier } from '@/lib/awards/tiers';
+import { isPresidentsAward, presidentGaps } from '@/lib/awards/president';
+import { ticksRequirements } from '@/lib/awards/founder';
+import { AWARD_CATEGORIES, AWARD_DIVISIONS, CATEGORY_KIND, DIVISION_CATEGORIES, kindFor, type AwardCategory, type AwardDivision } from '@/lib/awards/categories';
 
 /*
  * 奖项：
@@ -41,8 +44,14 @@ const textOf = (v: unknown, field: string, max: number): string | null => {
 };
 export const AWARD_KINDS = ['target', 'achievement', 'specialised'] as const;
 export type AwardKind = (typeof AWARD_KINDS)[number];
-export type MemberLevel = 'basic' | 'advanced';
+export type MemberLevel = 'basic' | 'advanced' | Tier;
 export { AWARD_CATEGORIES, CATEGORY_KIND, type AwardCategory };
+const divisionOf = (v: unknown, category: AwardCategory): AwardDivision => {
+  const d = v === undefined ? 'senior' : v;
+  if (!AWARD_DIVISIONS.includes(d as AwardDivision)) throw fieldError({ category: 'Choose a valid section.' });
+  if (!DIVISION_CATEGORIES[d as AwardDivision].includes(category)) throw fieldError({ category: 'This category is not used in that section.' });
+  return d as AwardDivision;
+};
 const categoryOf = (v: unknown): AwardCategory => {
   if (!AWARD_CATEGORIES.includes(v as AwardCategory)) throw fieldError({ category: 'Choose a category.' });
   return v as AwardCategory;
@@ -53,7 +62,7 @@ const kindOf = (v: unknown): AwardKind => {
 };
 const memberLevelOf = (v: unknown): MemberLevel | null => {
   if (v === undefined || v === null || v === '') return null;
-  if (v !== 'basic' && v !== 'advanced') throw fieldError({ level: 'Choose Basic or Advanced.' });
+  if (v !== 'basic' && v !== 'advanced' && !isTier(v)) throw fieldError({ level: 'Choose a valid level.' });
   return v;
 };
 /** 空 / 未填 = 任何非军官组别；否则必须是启用中、非军官的组别 */
@@ -87,7 +96,7 @@ function mapDup(err: unknown): never {
 /** 按名字 A–Z 排列（不分大小写） */
 export async function listAwards() {
   const [list, counts] = await Promise.all([
-    db.select({ a: awards, sectionName: sections.name }).from(awards).leftJoin(sections, eq(sections.id, awards.sectionId)).orderBy(sql`lower(${awards.name})`, asc(awards.id)),
+    db.select({ a: awards, sectionName: sections.name }).from(awards).leftJoin(sections, eq(sections.id, awards.sectionId)).orderBy(sql`case when ${awards.category} = 'level' then ${awards.sortOrder} else 0 end`, sql`lower(${awards.name})`, asc(awards.id)),
     db
       .select({ awardId: memberAwards.awardId, level: memberAwards.level, n: sql<number>`count(*)::int` })
       .from(memberAwards)
@@ -98,9 +107,9 @@ export async function listAwards() {
     const mine = counts.filter((c) => c.awardId === a.id);
     const n = (l: string | null) => mine.find((c) => c.level === l)?.n ?? 0;
     return {
-      id: a.id, name: a.name, description: a.description, kind: a.kind as AwardKind, category: a.category as AwardCategory, isActive: a.isActive, officerVerified: a.officerVerified,
+      id: a.id, name: a.name, description: a.description, kind: a.kind as AwardKind, category: a.category as AwardCategory, isActive: a.isActive, officerVerified: ticksRequirements(a), tiered: a.tiered, division: a.division as AwardDivision,
       sectionId: a.sectionId, sectionName,
-      given: mine.reduce((t, c) => t + c.n, 0), basic: n('basic'), advanced: n('advanced'),
+      given: mine.reduce((t, c) => t + c.n, 0), basic: n('basic'), advanced: n('advanced'), bronze: n('bronze'), silver: n('silver'), gold: n('gold'),
     };
   });
 }
@@ -176,9 +185,12 @@ export async function getAwardDetail(id: unknown) {
   const kind = row.a.kind as AwardKind;
   const has = (lv: string | null) => new Set(recipients.filter((r) => r.level === lv).map((r) => r.userId));
   const hasTarget = new Set(targetHolders.map((t) => t.userId));
-  const stageDefs: { key: 'target' | 'basic' | 'advanced'; label: string; members: typeof eligible }[] =
+  const stageDefs: { key: 'target' | 'basic' | 'advanced' | Tier; label: string; members: typeof eligible }[] =
     kind === 'target'
       ? [{ key: 'target', label: 'Not yet', members: eligible.filter((e) => !has(null).has(e.id)) }]
+      : kind === 'specialised' && row.a.tiered
+      // 分级专项奖：每一级各自独立，成员没拿过那一级就列出来
+      ? TIERS.map((t) => ({ key: t, label: `Eligible for ${t[0].toUpperCase()}${t.slice(1)}`, members: eligible.filter((e) => !has(t).has(e.id)) }))
       : kind === 'specialised'
       // 专项奖没有级别，可以重复颁发：所有合资格成员都列出来（key 借用 'target'，只代表「没有级别」）
       ? [{ key: 'target', label: 'Eligible members', members: eligible }]
@@ -187,12 +199,12 @@ export async function getAwardDetail(id: unknown) {
           { key: 'advanced', label: 'Working on Advanced', members: eligible.filter((e) => has('basic').has(e.id) && !has('advanced').has(e.id)) },
         ];
   return {
-    award: { id: row.a.id, name: row.a.name, description: row.a.description, kind, category: row.a.category as AwardCategory, officerVerified: row.a.officerVerified, isActive: row.a.isActive, sectionName: row.sectionName },
+    award: { id: row.a.id, name: row.a.name, description: row.a.description, kind, category: row.a.category as AwardCategory, officerVerified: ticksRequirements(row.a), tiered: row.a.tiered, division: row.a.division as AwardDivision, isActive: row.a.isActive, sectionName: row.sectionName },
     recipients,
     stages: stageDefs.map((s) => ({ key: s.key, label: s.label, count: s.members.length, members: s.members })),
     eligibleCount: eligible.length,
     earnedCount: new Set(recipients.map((r) => r.userId)).size,
-    earnedByLevel: { basic: has('basic').size, advanced: has('advanced').size },
+    earnedByLevel: { basic: has('basic').size, advanced: has('advanced').size, bronze: has('bronze').size, silver: has('silver').size, gold: has('gold').size },
   };
 }
 export type AwardDetail = Awaited<ReturnType<typeof getAwardDetail>>;
@@ -215,10 +227,11 @@ async function assertUniqueName(tx: Tx, name: string, exceptId?: number) {
   if (dup) throw fieldError({ name: 'This name is already used.' });
 }
 
-export async function createAward(actor: CurrentUser, input: { name: unknown; description?: unknown; category?: unknown; kind?: unknown; sectionId?: unknown; officerVerified?: unknown }, meta: RequestMeta) {
+export async function createAward(actor: CurrentUser, input: { name: unknown; description?: unknown; category?: unknown; kind?: unknown; sectionId?: unknown; officerVerified?: unknown; tiered?: unknown; division?: unknown }, meta: RequestMeta) {
   await assertManager(actor);
   const name = nameOf(input.name);
   const category = categoryOf(input.category);
+  const division = divisionOf(input.division, category);
   const kind = kindFor(category, input.kind);
   const description = textOf(input.description, 'description', 300);
   try {
@@ -226,7 +239,7 @@ export async function createAward(actor: CurrentUser, input: { name: unknown; de
       await assertUniqueName(tx, name);
       const sectionId = await sectionOf(tx, input.sectionId);
       const [{ m }] = await tx.select({ m: sql<number>`coalesce(max(${awards.sortOrder}), -1)::int` }).from(awards);
-      const [row] = await tx.insert(awards).values({ name, description, kind, category, sectionId, officerVerified: kind === 'target' || (kind === 'achievement' && input.officerVerified === true), sortOrder: m + 1 }).returning();
+      const [row] = await tx.insert(awards).values({ name, description, kind, category, sectionId, officerVerified: kind === 'target' || (kind === 'achievement' && input.officerVerified === true), tiered: kind === 'specialised' && input.tiered === true, division, sortOrder: m + 1 }).returning();
       await writeAudit(tx, { actorId: actor.id, meta }, { action: 'AWARD_CREATED', entityType: 'awards', entityId: String(row.id), after: auditSnapshot(row, ['name', 'description', 'kind', 'category', 'sectionId', 'isActive']) });
       return { id: row.id };
     });
@@ -236,7 +249,7 @@ export async function createAward(actor: CurrentUser, input: { name: unknown; de
 }
 
 /** 改名 / 改说明 / 停用 / 启用 */
-export async function updateAward(actor: CurrentUser, id: unknown, input: { name?: unknown; description?: unknown; category?: unknown; kind?: unknown; sectionId?: unknown; officerVerified?: unknown; isActive?: unknown }, meta: RequestMeta) {
+export async function updateAward(actor: CurrentUser, id: unknown, input: { name?: unknown; description?: unknown; category?: unknown; kind?: unknown; sectionId?: unknown; officerVerified?: unknown; tiered?: unknown; isActive?: unknown }, meta: RequestMeta) {
   await assertManager(actor);
   try {
     return await db.transaction(async (tx) => {
@@ -244,6 +257,7 @@ export async function updateAward(actor: CurrentUser, id: unknown, input: { name
       const name = input.name === undefined ? before.name : nameOf(input.name);
       const description = input.description === undefined ? before.description : textOf(input.description, 'description', 300);
       const category = input.category === undefined ? (before.category as AwardCategory) : categoryOf(input.category);
+      divisionOf(before.division, category);
       const kind = kindFor(category, input.kind === undefined ? before.kind : input.kind);
       if (kind !== before.kind) {
         const [used] = await tx.select({ id: memberAwards.id }).from(memberAwards).where(eq(memberAwards.awardId, before.id)).limit(1);
@@ -251,11 +265,16 @@ export async function updateAward(actor: CurrentUser, id: unknown, input: { name
       }
       const sectionId = input.sectionId === undefined ? before.sectionId : await sectionOf(tx, input.sectionId);
       const officerVerified = kind === 'target' ? true : kind === 'specialised' ? false : input.officerVerified === undefined ? before.officerVerified : input.officerVerified === true;
+      const tiered = kind !== 'specialised' ? false : input.tiered === undefined ? before.tiered : input.tiered === true;
+      if (tiered !== before.tiered) {
+        const [used] = await tx.select({ id: memberAwards.id }).from(memberAwards).where(eq(memberAwards.awardId, before.id)).limit(1);
+        if (used) throw fieldError({ tiered: 'Levels cannot change after the award has been given.' });
+      }
       if (input.isActive !== undefined && typeof input.isActive !== 'boolean') throw new AppError('VALIDATION', 'Invalid value.');
       const isActive = input.isActive === undefined ? before.isActive : input.isActive;
-      if (name === before.name && description === before.description && kind === before.kind && category === before.category && sectionId === before.sectionId && officerVerified === before.officerVerified && isActive === before.isActive) throw new AppError('VALIDATION', 'Nothing has changed.');
+      if (name === before.name && description === before.description && kind === before.kind && category === before.category && sectionId === before.sectionId && officerVerified === before.officerVerified && tiered === before.tiered && isActive === before.isActive) throw new AppError('VALIDATION', 'Nothing has changed.');
       if (name !== before.name) await assertUniqueName(tx, name, before.id);
-      const [row] = await tx.update(awards).set({ name, description, kind, category, sectionId, officerVerified, isActive, updatedAt: new Date() }).where(eq(awards.id, before.id)).returning();
+      const [row] = await tx.update(awards).set({ name, description, kind, category, sectionId, officerVerified, tiered, isActive, updatedAt: new Date() }).where(eq(awards.id, before.id)).returning();
       await writeAudit(tx, { actorId: actor.id, meta }, {
         action: isActive !== before.isActive ? (isActive ? 'AWARD_ACTIVATED' : 'AWARD_DEACTIVATED') : 'AWARD_UPDATED',
         entityType: 'awards', entityId: String(row.id),
@@ -283,9 +302,11 @@ export async function giveAward(actor: CurrentUser, input: { awardId: unknown; u
     const award = await loadAward(tx, input.awardId, true);
     if (!award.isActive) throw fieldError({ awardId: 'This award is inactive.' });
     const kind = award.kind as AwardKind;
-    // 只有成就奖有 basic / advanced 两级
-    if (kind === 'achievement' && !lvl) throw fieldError({ level: 'Choose Basic or Advanced.' });
-    const level: MemberLevel | null = kind === 'achievement' ? lvl : null;
+    // 成就奖有 basic / advanced 两级；分级专项奖有 bronze / silver / gold 三级；其余没有级别
+    const tiered = kind === 'specialised' && award.tiered;
+    if (kind === 'achievement' && lvl !== 'basic' && lvl !== 'advanced') throw fieldError({ level: 'Choose Basic or Advanced.' });
+    if (tiered && !isTier(lvl)) throw fieldError({ level: 'Choose Bronze, Silver or Gold.' });
+    const level: MemberLevel | null = kind === 'achievement' || tiered ? lvl : null;
 
     const found = await tx.select({ id: users.id, fullName: users.fullName, sectionId: users.sectionId }).from(users)
       .innerJoin(sections, eq(sections.id, users.sectionId))
@@ -312,8 +333,8 @@ export async function giveAward(actor: CurrentUser, input: { awardId: unknown; u
       }
     }
     // 军官勾选制的奖项：设了达标条件的话，成员必须已经完成这一级的全部条件
-    if (award.officerVerified && kind !== 'specialised') {
-      const reqLevel = kind === 'target' ? 'target' : level!;
+    if (ticksRequirements(award) && (kind !== 'specialised' || !tiered)) {
+      const reqLevel = kind === 'target' || kind === 'specialised' ? 'target' : level!;
       const reqs = await tx.select({ id: awardRequirements.id }).from(awardRequirements).where(and(eq(awardRequirements.awardId, award.id), eq(awardRequirements.level, reqLevel), eq(awardRequirements.isActive, true)));
       if (reqs.length) {
         const done = await tx.select({ userId: memberRequirementProgress.userId, requirementId: memberRequirementProgress.requirementId }).from(memberRequirementProgress)
@@ -324,11 +345,21 @@ export async function giveAward(actor: CurrentUser, input: { awardId: unknown; u
         if (incomplete.length) throw fieldError({ userIds: `Requirements not complete: ${nameOf(incomplete)}.` });
       }
     }
+    // President's Award：必须先拿到手册规定的其他奖项（和年龄、军阶、服务年限）
+    if (isPresidentsAward(award.name)) {
+      const profiles = await tx.select({ id: users.id, dob: users.dateOfBirth, joined: users.joinDate, rankName: ranks.name }).from(users)
+        .leftJoin(ranks, eq(ranks.id, users.rankId)).where(inArray(users.id, userIds));
+      const heldAll = await tx.select({ userId: memberAwards.userId, name: awards.name, category: awards.category, level: memberAwards.level })
+        .from(memberAwards).innerJoin(awards, eq(awards.id, memberAwards.awardId))
+        .where(and(inArray(memberAwards.userId, userIds), isNull(memberAwards.revokedAt)));
+      const unready = profiles.map((p) => ({ p, gaps: presidentGaps({ dateOfBirth: p.dob, joinDate: p.joined, rankName: p.rankName, awardedOn, held: heldAll.filter((h) => h.userId === p.id) }) })).filter((x) => x.gaps.length);
+      if (unready.length) throw fieldError({ userIds: unready.map((x) => `${nameOf([x.p.id])}: ${x.gaps.join('; ')}`).join(' | ') });
+    }
     // 目标奖和成就奖的同一级别只能拿一次；专项奖同一天不重复
-    const dup = held.filter((h) => h.awardId === award.id && (kind === 'specialised' ? h.awardedOn === awardedOn : h.level === level)).map((h) => h.userId);
+    const dup = held.filter((h) => h.awardId === award.id && (kind === 'specialised' && !tiered ? h.awardedOn === awardedOn : h.level === level)).map((h) => h.userId);
     const taken = new Set(dup);
     const fresh = userIds.filter((u) => !taken.has(u));
-    if (fresh.length === 0) throw new AppError('CONFLICT', kind === 'specialised' ? 'They already have this award on that date.' : 'They already have this award.');
+    if (fresh.length === 0) throw new AppError('CONFLICT', kind === 'specialised' && !tiered ? 'They already have this award on that date.' : 'They already have this award.');
     const rows = await tx.insert(memberAwards).values(fresh.map((userId) => ({ awardId: award.id, userId, awardedOn, level, note, awardedBy: actor.id }))).returning();
     await writeAudit(tx, { actorId: actor.id, meta }, rows.map((r) => ({
       action: 'AWARD_GIVEN', entityType: 'member_awards', entityId: r.id,

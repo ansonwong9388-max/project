@@ -81,3 +81,25 @@ export async function attendanceReport(actor: CurrentUser, from: unknown, to: un
   };
 }
 export type AttendanceReport = Awaited<ReturnType<typeof attendanceReport>>;
+
+/**
+ * Excel 报告用：期间内每一天、每位成员的出席状态（只含有标记的记录）。
+ * 权限和审计已经在 attendanceReport 做过，这里只负责取数据。
+ */
+export async function attendanceReportDetail(from: string, to: string) {
+  const rows = await db
+    .select({ userId: attendanceRecords.userId, date: attendanceRecords.attendanceDate, status: attendanceRecords.status })
+    .from(attendanceRecords)
+    .where(and(gte(attendanceRecords.attendanceDate, from), lte(attendanceRecords.attendanceDate, to), isNotNull(attendanceRecords.status)))
+    .orderBy(asc(attendanceRecords.attendanceDate));
+  const dates = [...new Set(rows.map((r) => r.date))];
+  const marks = new Map<string, Map<string, 'present' | 'late' | 'absent'>>();
+  for (const r of rows) {
+    if (!r.status) continue;
+    let m = marks.get(r.userId);
+    if (!m) marks.set(r.userId, (m = new Map()));
+    m.set(r.date, r.status);
+  }
+  return { dates, marks };
+}
+export type AttendanceDetail = Awaited<ReturnType<typeof attendanceReportDetail>>;

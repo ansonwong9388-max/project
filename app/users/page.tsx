@@ -1,11 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faLock, faMagnifyingGlass, faPlus, faUserCheck, faUsers } from '@fortawesome/free-solid-svg-icons';
+import { faLock, faMagnifyingGlass, faPlus, faUsers } from '@fortawesome/free-solid-svg-icons';
 import { requireUser } from '@/lib/server/auth/session';
 import { can, memberScope } from '@/lib/server/authz';
 import { getOrgOptions, listUsers, scopedOrg } from '@/lib/server/users/service';
-import { canOpenAttendance } from '@/lib/server/attendance/service';
 import { RankBadge, SectionBadge, StateCard, StatusBadge } from '@/app/components/ui';
 import FilterPanel from '@/app/components/filter-panel';
 
@@ -24,11 +23,10 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
   const status = sp.status === 'inactive' || sp.status === 'all' ? sp.status : 'active';
   const canSearchIc = await can(user, 'users.view_sensitive');
   const scope = await memberScope(user);
-  const [data, org, canCreate, canAttend] = await Promise.all([
+  const [data, org, canCreate] = await Promise.all([
     listUsers({ q: sp.q, section: Number(sp.section) || undefined, rank: Number(sp.rank) || undefined, platoon: Number(sp.platoon) || undefined, status, page: Number(sp.page) || 1 }, { canSearchIc, scope }),
     getOrgOptions().then((o) => scopedOrg(o, scope)),
     can(user, 'users.create'),
-    canOpenAttendance(user),
   ]);
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
   const filtered = !!(sp.q || sp.section || sp.rank || sp.platoon || status !== 'active' || data.page > 1);
@@ -46,11 +44,6 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           <p className="text-sm text-muted">{data.total} total</p>
         </div>
         <div className="flex gap-2 max-md:w-full">
-          {canAttend && (
-            <Link href="/attendance" className="btn-secondary max-md:flex-1">
-              <FontAwesomeIcon icon={faUserCheck} /> Attendance
-            </Link>
-          )}
           {canCreate && (
             <Link href="/users/new" className="btn-primary max-md:flex-1">
               <FontAwesomeIcon icon={faPlus} /> Add member

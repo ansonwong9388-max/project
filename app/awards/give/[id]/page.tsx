@@ -26,7 +26,7 @@ export default async function GiveDetailPage({ params, searchParams }: { params:
   if (!award || !award.isActive) {
     return <StateCard icon={faAward} title="Award not found" text="This award does not exist or is inactive." action={<Link href="/awards" className="btn-secondary">Back to awards</Link>} />;
   }
-  const level = sp.level === 'advanced' ? 'advanced' : 'basic';
+  const level = (['advanced', 'bronze', 'silver', 'gold'] as const).find((l) => l === sp.level) ?? (award.tiered ? 'bronze' : 'basic');
   const preselect = typeof sp.user === 'string' ? sp.user : null;
   return (
     <div className="max-w-4xl mx-auto">

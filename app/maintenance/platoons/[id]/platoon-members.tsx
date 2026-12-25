@@ -66,7 +66,7 @@ export default function PlatoonMembers({ data }: { data: PlatoonDetail }) {
       <div className="grid lg:grid-cols-2 gap-4 items-start">
         <section className="card">
           <h2 className="card-heading">Leaders</h2>
-          <p className="text-sm text-muted mb-3">The Leader and Assistant Leader can take attendance for this platoon from the Platoons page.</p>
+          <p className="text-sm text-muted mb-3">The Leader and Assistant Leader can take attendance for this platoon from the Attendance page.</p>
           <div className="grid grid-cols-2 gap-x-4">
             <Select label="Leader" name="leader" placeholder="Not set" value={leader} onChange={setLeader} options={memberOptions} error={perPerson.leaderId} />
             <Select label="Assistant leader" name="assistant" placeholder="Not set" value={assistant} onChange={setAssistant} options={memberOptions} error={perPerson.assistantId} />

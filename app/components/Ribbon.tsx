@@ -9,17 +9,18 @@ import { SITE_CONFIG } from '@/lib/constants'
 import { logoutAction } from '@/app/actions/auth'
 import { maintenanceItems } from '@/app/maintenance/menu'
 import ThemeToggle from '@/app/components/theme-toggle'
-export type NavAccess = { users: boolean; promote: boolean; maintenance: boolean; permissions: boolean; platoons: boolean; orgAdmin: boolean; isCaptain: boolean; pending: number };
+export type NavAccess = { users: boolean; attendance: boolean; promote: boolean; maintenance: boolean; permissions: boolean; platoons: boolean; orgAdmin: boolean; isCaptain: boolean; pending: number };
 interface RibbonProps {
     platform?: 'web' | 'apk';
     userName?: string | null;
     nav: NavAccess;
 }
 
-// 「Members」栏目底下的页面：Members 清单（要 users.view）、Platoons、Promotions（要升阶权限）、Awards
+// 「Members」栏目底下的页面：Members 清单（要 users.view）、Attendance（要能点名）、Platoons、Promotions（要升阶权限）、Awards
 type SectionLink = { name: string; href: string; icon: typeof faHome };
 const memberSection = (nav: NavAccess): SectionLink[] => [
     ...(nav.users ? [{ name: 'Members', href: '/users', icon: faUsers }] : []),
+    ...(nav.attendance ? [{ name: 'Attendance', href: '/attendance', icon: faUserCheck }] : []),
     { name: 'Platoons', href: '/platoons', icon: faRankingStar },
     ...(nav.promote ? [{ name: 'Promotions', href: '/promotions', icon: faArrowUpRightDots }] : []),
     { name: 'Awards', href: '/awards', icon: faAward },
@@ -101,7 +102,7 @@ const MobileView = ({ items, active, pending, onNavigate }: { items: MobileItem[
         </nav>
     );
 }
-// 电脑版：「Members」栏目的下拉清单（Members、Platoons、Promotions、Awards）
+// 电脑版：「Members」栏目的下拉清单（Members、Attendance、Platoons、Promotions、Awards）
 const MembersMenu = ({ nav, pathname, className }: { nav: NavAccess; pathname: string; className: string }) => {
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLDivElement>(null);

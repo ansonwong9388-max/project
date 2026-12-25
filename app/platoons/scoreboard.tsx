@@ -4,11 +4,10 @@ import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faBan, faMedal, faPen, faPlus, faRankingStar, faUserCheck } from '@fortawesome/free-solid-svg-icons';
+import { faBan, faMedal, faPen, faPlus, faRankingStar } from '@fortawesome/free-solid-svg-icons';
 import { saveActivityAction, voidActivityAction } from '@/app/actions/platoons';
 import { Dialog, ErrorBanner, Field, StateCard, SubmitLabel } from '@/app/components/ui';
 import type { Scoreboard } from '@/lib/server/platoons/service';
-import type { PlatoonAttendance } from '@/lib/server/attendance/service';
 
 type Activity = Scoreboard['activities'][number];
 type Form = { id: string | null; name: string; activityDate: string; note: string; points: Record<number, string>; expectedUpdatedAt?: string };
@@ -16,10 +15,9 @@ type Form = { id: string | null; name: string; activityDate: string; note: strin
 const MEDAL = ['text-amber-300', 'text-fg-2', 'text-orange-400'];
 const today = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 
-type Props = { data: Scoreboard; canScore: boolean; canManage?: boolean; attendance?: PlatoonAttendance; attendFor?: 'all' | number[] };
+type Props = { data: Scoreboard; canScore: boolean; canManage?: boolean };
 
-export default function ScoreboardView({ data, canScore, canManage = false, attendance = {}, attendFor = [] }: Props) {
-  const canAttend = (id: number) => attendFor === 'all' || attendFor.includes(id);
+export default function ScoreboardView({ data, canScore, canManage = false }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [form, setForm] = useState<Form | null>(null);
@@ -89,10 +87,6 @@ export default function ScoreboardView({ data, canScore, canManage = false, atte
                   <p className="text-xs text-muted">#{p.place}{!p.isActive && ' · inactive'}</p>
                   <p className="font-semibold truncate">{p.name}</p>
                   <p className="text-2xl font-bold tabular-nums">{p.total}<span className="text-sm text-muted font-normal"> pts</span></p>
-                  {canAttend(p.id) && <AttendanceLine t={attendance[p.id]} />}
-                  {p.isActive && canAttend(p.id) && (
-                    <Link href={`/attendance?platoon=${p.id}`} className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-violet-300 hover:text-violet-200"><FontAwesomeIcon icon={faUserCheck} /> Take attendance</Link>
-                  )}
                 </div>
               </div>
             ))}
@@ -197,17 +191,5 @@ export default function ScoreboardView({ data, canScore, canManage = false, atte
         <Field label="Reason" name="reason" textarea value={voidReason} onChange={setVoidReason} error={fields.reason} maxLength={500} required />
       </Dialog>
     </div>
-  );
-}
-
-/** 当年点名：出席率 = (出席 + 迟到) / 已点名次数 */
-function AttendanceLine({ t }: { t?: { present: number; late: number; absent: number } }) {
-  const total = t ? t.present + t.late + t.absent : 0;
-  if (!t || !total) return <p className="text-xs text-muted">No attendance yet</p>;
-  const rate = Math.round(((t.present + t.late) / total) * 100);
-  return (
-    <p className="text-xs text-muted tabular-nums" title={`Present ${t.present} · Late ${t.late} · Absent ${t.absent}`}>
-      Attendance <span className="font-semibold text-fg">{rate}%</span> · {t.present} P · {t.late} L · {t.absent} A
-    </p>
   );
 }

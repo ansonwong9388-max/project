@@ -4,22 +4,29 @@ import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faAward, faBan, faPen, faPlus, faTrophy } from '@fortawesome/free-solid-svg-icons';
+import { faAward, faBan, faPen, faPlus, faTrophy, faCheck } from '@fortawesome/free-solid-svg-icons';
 import { approveProposalAction, cancelProposalAction, createAwardAction, createRequirementAction, giveAwardAction, proposeAwardAction, rejectProposalAction, revokeAwardAction, updateAwardAction, updateRequirementAction } from '@/app/actions/awards';
+import AwardImage from '@/app/components/AwardImage';
+import CertificateInput from '@/app/components/CertificateInput';
 import { Dialog, ErrorBanner, Field, FlagBadge, Select, StateCard, SubmitLabel } from '@/app/components/ui';
-import { AWARD_CATEGORIES, CATEGORY_LABEL, kindFor, type AwardCategory } from '@/lib/awards/categories';
+import { TIERS, TIER_LABEL, isTier } from '@/lib/awards/tiers';
+import { CATEGORY_LABEL, DIVISION_CATEGORIES, JUNIOR_HINT, kindFor, type AwardCategory } from '@/lib/awards/categories';
 import type { AwardKind, AwardList, AwardRecipient, GiveCandidate } from '@/lib/server/awards/service';
 import type { HeldRow, ProposalRow, RequirementRow } from '@/lib/server/awards/proposals';
+import { isFoundersAward } from '@/lib/awards/founder';
+import { PRESIDENT_REQUIREMENTS, isPresidentsAward, type CheckItem } from '@/lib/awards/president';
 
-type Props = { awards: AwardList; recipients: AwardRecipient[]; candidates: GiveCandidate[]; sections: { id: number; name: string }[]; requirements: RequirementRow[]; proposals: ProposalRow[]; isSenior: boolean; held: HeldRow[]; canManage: boolean };
-type AwardForm = { id: number | null; name: string; description: string; category: AwardCategory; kind: 'target' | 'achievement'; sectionId: string; verified: string };
+type Props = { division: 'senior' | 'junior' | 'both'; awards: AwardList; recipients: AwardRecipient[]; candidates: GiveCandidate[]; sections: { id: number; name: string }[]; requirements: RequirementRow[]; proposals: ProposalRow[]; isSenior: boolean; held: HeldRow[]; president: CheckItem[] | null; canManage: boolean; approver: 'officer' | 'captain' | null };
+type AwardForm = { id: number | null; name: string; description: string; category: AwardCategory; kind: 'target' | 'achievement'; sectionId: string; verified: string; tiered: boolean };
 const KIND_LABEL: Record<AwardKind, string> = { target: 'Target Award', achievement: 'Achievement Award', specialised: 'Specialised Award' };
-const LEVEL_LABEL = { basic: 'Basic', advanced: 'Advanced', target: 'Target' } as const;
+const LEVEL_LABEL = { basic: 'Basic', advanced: 'Advanced', target: 'Target', bronze: 'Bronze', silver: 'Silver', gold: 'Gold' } as const;
 type GiveForm = { awardId: string; level: string; awardedOn: string; note: string; userIds: string[]; search: string };
 
+/** 成就奖有 Basic / Advanced；Target 和专项奖只有一份条件（存在 'target' 下） */
+const levelsOf = (kind?: AwardKind, tiered = false) => (kind === 'achievement' ? ['basic', 'advanced'] : kind === 'specialised' && tiered ? [...TIERS] : ['target']) as (keyof typeof LEVEL_LABEL)[];
 const today = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 
-export default function AwardsView({ awards, recipients, candidates, sections, requirements, proposals, isSenior, held, canManage }: Props) {
+export default function AwardsView({ division: allowed, awards: allAwards, recipients, candidates, sections, requirements, proposals, isSenior, held, president, canManage, approver }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [awardForm, setAwardForm] = useState<AwardForm | null>(null);
@@ -29,8 +36,12 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
   const [error, setError] = useState<string | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
 
+  const [division, setDivision] = useState<'senior' | 'junior'>(allowed === 'junior' ? 'junior' : 'senior');
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [sectionTab, setSectionTab] = useState<AwardCategory>('compulsory');
+  const [sectionTab, setSectionTab] = useState<AwardCategory>(allowed === 'junior' ? 'level' : 'compulsory');
+  // 当前组别（Senior / Junior）的奖项和分类；下面所有清单、统计、搜索都只看这一组
+  const awards = useMemo(() => allAwards.filter((a) => a.division === division), [allAwards, division]);
+  const cats = DIVISION_CATEGORIES[division];
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const levelAwards = q
@@ -52,11 +63,11 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
   }, [candidates, giveForm, awards]);
 
   // 申请 / 审批 / 达标条件
-  const [propose, setPropose] = useState<{ awardId: number; level: 'basic' | 'advanced'; ticked: number[]; note: string } | null>(null);
+  const [propose, setPropose] = useState<{ awardId: number; level: 'basic' | 'advanced'; ticked: number[]; note: string; certificate?: File | null } | null>(null);
   const [rejecting, setRejecting] = useState<ProposalRow | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [reqAward, setReqAward] = useState<number | null>(null);
-  const [reqText, setReqText] = useState<Record<string, string>>({ basic: '', advanced: '' });
+  const [reqText, setReqText] = useState<Record<string, string>>({ basic: '', advanced: '', target: '' });
   const reqsOf = (awardId: number, level: string, activeOnly = true) => requirements.filter((x) => x.awardId === awardId && x.level === level && (!activeOnly || x.isActive));
   const hasTarget = held.some((h) => h.kind === 'target');
   const holds = (awardId: number, level: string) => held.some((h) => h.awardId === awardId && h.level === level);
@@ -69,11 +80,16 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
     if (pendingFor(a.id, level)) return 'Proposal pending';
     return null;
   };
+  const [notice, setNotice] = useState<string | null>(null);
+  const sendPresident = (awardId: number) =>
+    start(async () => { reset(); const res = await proposeAwardAction({ awardId, level: 'target', requirementIds: [], note: '' }); if (!res.ok) setError(res.message ?? 'Something went wrong.'); else { setNotice('Proposal sent. Your officer in charge approves first, then the Captain.'); router.refresh(); } });
   const sendPropose = () =>
     start(async () => {
       if (!propose) return;
-      const res = await proposeAwardAction({ awardId: propose.awardId, level: propose.level, requirementIds: propose.ticked, note: propose.note });
-      finish(res, () => setPropose(null));
+      const upload = propose.certificate ? new FormData() : undefined;
+      if (propose.certificate) upload!.set('certificate', propose.certificate);
+      const res = await proposeAwardAction({ awardId: propose.awardId, level: propose.level, requirementIds: propose.ticked, note: propose.note }, upload);
+      finish(res, () => { setPropose(null); setNotice('Proposal sent. Your officer in charge approves first, then the Captain.'); });
     });
   const decide = (fn: () => Promise<{ ok: boolean; message?: string }>) =>
     start(async () => {
@@ -99,7 +115,7 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
 
   const reset = () => { setError(null); setFields({}); };
   const finish = (res: { ok: boolean; message?: string; fieldErrors?: Record<string, string> }, close: () => void) => {
-    if (!res.ok) { setError(res.message ?? 'Something went wrong.'); setFields(res.fieldErrors ?? {}); return; }
+    if (!res.ok) { setError(Object.values(res.fieldErrors ?? {})[0] ?? res.message ?? 'Something went wrong.'); setFields(res.fieldErrors ?? {}); return; }
     close();
     router.refresh();
   };
@@ -107,9 +123,9 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
   const saveAward = () =>
     start(async () => {
       if (!awardForm) return;
-      const { id, name, description, category, kind, sectionId, verified } = awardForm;
+      const { id, name, description, category, kind, sectionId, verified, tiered } = awardForm;
       const sid = sectionId ? Number(sectionId) : null;
-      const res = id === null ? await createAwardAction({ name, description, category, kind, sectionId: sid, officerVerified: verified === 'yes' }) : await updateAwardAction(id, { name, description, category, kind, sectionId: sid, officerVerified: verified === 'yes' });
+      const res = id === null ? await createAwardAction({ name, description, category, kind, sectionId: sid, officerVerified: verified === 'yes', tiered, division }) : await updateAwardAction(id, { name, description, category, kind, sectionId: sid, officerVerified: verified === 'yes', tiered });
       finish(res, () => setAwardForm(null));
     });
   const toggleActive = (a: AwardList[number]) =>
@@ -122,7 +138,7 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
   const give = () =>
     start(async () => {
       if (!giveForm) return;
-      const res = await giveAwardAction({ awardId: Number(giveForm.awardId), userIds: giveForm.userIds, awardedOn: giveForm.awardedOn, note: giveForm.note, level: giveAwardObj?.kind === 'achievement' ? giveForm.level : undefined });
+      const res = await giveAwardAction({ awardId: Number(giveForm.awardId), userIds: giveForm.userIds, awardedOn: giveForm.awardedOn, note: giveForm.note, level: giveAwardObj?.kind === 'achievement' || giveAwardObj?.tiered ? giveForm.level : undefined });
       finish(res, () => setGiveForm(null));
     });
   const revoke = () =>
@@ -148,12 +164,19 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
         </div>
         {canManage && (
           <div className="flex gap-2 max-md:w-full">
-            <button className="btn-secondary max-md:flex-1" onClick={() => { reset(); setAwardForm({ id: null, name: '', description: '', category: sectionTab, kind: awards.some((a) => a.kind === 'target') ? 'achievement' : 'target', sectionId: '', verified: 'no' }); }}><FontAwesomeIcon icon={faPlus} /> New award</button>
+            <button className="btn-secondary max-md:flex-1" onClick={() => { reset(); setAwardForm({ id: null, name: '', description: '', category: sectionTab, kind: awards.some((a) => a.kind === 'target') ? 'achievement' : 'target', sectionId: '', verified: 'no', tiered: false }); }}><FontAwesomeIcon icon={faPlus} /> New award</button>
             {activeAwards.length > 0 && candidates.length > 0 && <Link href="/awards/give" className="btn-primary max-md:flex-1"><FontAwesomeIcon icon={faTrophy} /> Give award</Link>}
           </div>
         )}
       </div>
 
+      {allowed === 'both' && <div role="tablist" aria-label="Division" className="flex gap-2 mb-4">
+        {(['senior', 'junior'] as const).map((d) => (
+          <button key={d} role="tab" aria-selected={division === d} className={division === d ? 'btn-primary' : 'btn-secondary'} onClick={() => { setDivision(d); setSectionTab(DIVISION_CATEGORIES[d][d === 'senior' ? 2 : 0]); setSelectedId(null); setQuery(''); }}>{d === 'senior' ? 'Senior section' : 'Junior section'}</button>
+        ))}
+      </div>}
+
+      {notice && <p role="status" className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300">{notice}</p>}
       {error && !awardForm && !giveForm && !revoking && !propose && !rejecting && reqAward === null && <div className="mb-3"><ErrorBanner message={error} /></div>}
 
       {awards.length === 0 ? (
@@ -175,7 +198,7 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
               }}
             >
               <option value="">All awards</option>
-              {AWARD_CATEGORIES.map((c) => {
+              {cats.map((c) => {
                 const items = awards.filter((a) => a.category === c);
                 return items.length === 0 ? null : (
                   <optgroup key={c} label={CATEGORY_LABEL[c].title}>
@@ -186,7 +209,7 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
             </select>
           </div>
           <div role="tablist" aria-label="Award category" className={`flex flex-wrap gap-2 mb-2 ${q ? 'hidden' : ''}`}>
-            {AWARD_CATEGORIES.map((c) => {
+            {cats.map((c) => {
               const n = awards.filter((a) => a.category === c).length;
               return (
                 <button key={c} role="tab" aria-selected={sectionTab === c} className={sectionTab === c ? 'btn-primary' : 'btn-secondary'} onClick={() => { setSectionTab(c); setSelectedId(null); }}>
@@ -195,10 +218,10 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
               );
             })}
           </div>
-          {!q && <p className="text-sm text-muted mb-3">{CATEGORY_LABEL[sectionTab].hint}</p>}
+          {!q && <p className="text-sm text-muted mb-3">{division === 'junior' ? JUNIOR_HINT[sectionTab] ?? CATEGORY_LABEL[sectionTab].hint : CATEGORY_LABEL[sectionTab].hint}</p>}
           {levelAwards.length === 0 && <p className="text-sm text-muted mb-8">{q ? `No awards match "${query.trim()}".` : 'No awards in this section yet.'}</p>}
           <div className="mb-8 flex flex-col gap-5">
-            {AWARD_CATEGORIES.map((c) => {
+            {cats.map((c) => {
               const g = { key: c, label: CATEGORY_LABEL[c].title };
               const items = levelAwards.filter((a) => a.category === c);
               if (items.length === 0) return null;
@@ -210,19 +233,19 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
                     <div key={a.id} className={`card p-4 flex flex-col gap-2 ${a.isActive ? '' : 'opacity-60'} ${selectedId === a.id ? 'ring-2 ring-amber-400' : ''}`}>
                         {a.officerVerified ? (
                   <Link href={`/awards/${a.id}`} className="flex items-start gap-3 text-left w-full" aria-label={`Open ${a.name} details`}>
-                          <div className="h-10 w-10 shrink-0 rounded-full bg-amber-500/15 text-amber-300 grid place-items-center"><FontAwesomeIcon icon={faAward} /></div>
+                          <AwardImage name={a.name} />
                           <div className="min-w-0 flex-1">
                             <p className="font-semibold break-words">{a.name}</p>
-                            <p className="text-xs text-muted">{a.kind === 'achievement' ? `Basic ${a.basic} · Advanced ${a.advanced}` : `${a.given} given`}{a.sectionName ? ` · ${a.sectionName} only` : ''}{q ? ` · ${CATEGORY_LABEL[a.category].title}` : ''}</p>
+                            <p className="text-xs text-muted">{a.kind === 'achievement' ? `Basic ${a.basic} · Advanced ${a.advanced}` : a.tiered ? `Bronze ${a.bronze} · Silver ${a.silver} · Gold ${a.gold}` : `${a.given} given`}{a.sectionName ? ` · ${a.sectionName} only` : ''}{q ? ` · ${CATEGORY_LABEL[a.category].title}` : ''}</p>
                           </div>
                           {!a.isActive && <FlagBadge>Inactive</FlagBadge>}
                         </Link>
                 ) : (
                 <button type="button" aria-pressed={selectedId === a.id} className="flex items-start gap-3 text-left w-full" onClick={() => setSelectedId(selectedId === a.id ? null : a.id)}>
-                          <div className="h-10 w-10 shrink-0 rounded-full bg-amber-500/15 text-amber-300 grid place-items-center"><FontAwesomeIcon icon={faAward} /></div>
+                          <AwardImage name={a.name} />
                           <div className="min-w-0 flex-1">
                             <p className="font-semibold break-words">{a.name}</p>
-                            <p className="text-xs text-muted">{a.kind === 'achievement' ? `Basic ${a.basic} · Advanced ${a.advanced}` : `${a.given} given`}{a.sectionName ? ` · ${a.sectionName} only` : ''}{q ? ` · ${CATEGORY_LABEL[a.category].title}` : ''}</p>
+                            <p className="text-xs text-muted">{a.kind === 'achievement' ? `Basic ${a.basic} · Advanced ${a.advanced}` : a.tiered ? `Bronze ${a.bronze} · Silver ${a.silver} · Gold ${a.gold}` : `${a.given} given`}{a.sectionName ? ` · ${a.sectionName} only` : ''}{q ? ` · ${CATEGORY_LABEL[a.category].title}` : ''}</p>
                           </div>
                           {!a.isActive && <FlagBadge>Inactive</FlagBadge>}
                         </button>
@@ -232,7 +255,7 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
                         {canManage && (
                           <div className="flex flex-wrap gap-2 mt-auto pt-2">
                             {a.isActive && candidates.length > 0 && <Link className="btn-secondary" href={`/awards/give/${a.id}`}><FontAwesomeIcon icon={faTrophy} /> Give</Link>}
-                            <button className="btn-secondary" onClick={() => { reset(); setAwardForm({ id: a.id, name: a.name, description: a.description ?? '', category: a.category, kind: a.kind === 'target' ? 'target' : 'achievement', sectionId: a.sectionId ? String(a.sectionId) : '', verified: a.officerVerified ? 'yes' : 'no' }); }}><FontAwesomeIcon icon={faPen} /> Edit</button>
+                            <button className="btn-secondary" onClick={() => { reset(); setAwardForm({ id: a.id, name: a.name, description: a.description ?? '', category: a.category, kind: a.kind === 'target' ? 'target' : 'achievement', sectionId: a.sectionId ? String(a.sectionId) : '', verified: a.officerVerified ? 'yes' : 'no', tiered: a.tiered }); }}><FontAwesomeIcon icon={faPen} /> Edit</button>
                             <button className="btn-secondary" disabled={busy} onClick={() => toggleActive(a)}>{a.isActive ? 'Deactivate' : 'Reactivate'}</button>
                           </div>
                         )}
@@ -244,24 +267,50 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
             })}
           </div>
 
-          {selected?.kind === 'achievement' && selected.officerVerified && <p className="mb-6 text-sm text-fg-2"><Link className="underline" href={`/awards/${selected.id}`}>Open the {selected.name} detail page</Link> to see requirements and progress.</p>}
-          {selected?.kind === 'achievement' && !selected.officerVerified && (
+          {selected?.officerVerified && <p className="mb-6 text-sm text-fg-2"><Link className="underline" href={`/awards/${selected.id}`}>Open the {selected.name} detail page</Link> to see requirements and progress.</p>}
+          {selected && isPresidentsAward(selected.name) && (
+            <section aria-label="Requirements" className="card p-4 mb-6">
+              <h2 className="text-lg font-semibold mb-1">{selected.name} requirements</h2>
+              {president && <p className="text-xs text-muted mb-3">Checked automatically against your profile and the awards you hold.</p>}
+              <ol className="text-sm text-fg-2 space-y-2">
+                {(president ?? PRESIDENT_REQUIREMENTS.map((t) => ({ label: t, ok: false, detail: '' }))).map((c, i) => (
+                  <li key={c.label} className={`flex items-start gap-3 rounded-lg border px-3 py-2 ${president ? (c.ok ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-line bg-surface') : 'border-line bg-surface'}`}>
+                    {president ? <span aria-hidden className={`mt-0.5 h-5 w-5 shrink-0 rounded-full grid place-items-center text-xs ${c.ok ? 'bg-emerald-500 text-white' : 'border border-line text-muted'}`}>{c.ok ? <FontAwesomeIcon icon={faCheck} /> : '✕'}</span> : <span className="w-5 shrink-0 text-muted">{i + 1}.</span>}
+                    <span className="flex-1 break-words">{c.label}{president && <span className="block text-xs text-muted">{c.detail}<span className="sr-only">{c.ok ? ' (met)' : ' (not met)'}</span></span>}</span>
+                  </li>
+                ))}
+              </ol>
+              {president && (() => {
+                const unmet = president.filter((c) => !c.ok).length;
+                const held1 = held.some((h) => h.awardId === selected.id);
+                const pend = proposals.some((x) => x.status === 'pending' && x.awardId === selected.id && !canManage);
+                const why = held1 ? 'Already achieved' : pend ? 'Proposal pending' : unmet ? `${unmet} requirement(s) not met yet` : null;
+                return (
+                  <div className="mt-3">
+                    <button className="btn-primary" disabled={busy || !!why || !selected.isActive} onClick={() => sendPresident(selected.id)}>Propose {selected.name}</button>
+                    {why && <p className="text-xs text-muted mt-1">{why}</p>}
+                  </div>
+                );
+              })()}
+            </section>
+          )}
+          {selected && !selected.officerVerified && (
             <section aria-label="Requirements" className="card p-4 mb-6">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h2 className="text-lg font-semibold">{selected.name} requirements</h2>
                 {canManage && <button className="btn-secondary" onClick={() => { reset(); setReqAward(selected.id); }}><FontAwesomeIcon icon={faPen} /> Edit requirements</button>}
               </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                {(['basic', 'advanced'] as const).map((lv) => {
+              <div className={`grid gap-4 ${levelsOf(selected.kind, selected.tiered).length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+                {levelsOf(selected.kind, selected.tiered).map((lv) => {
                   const list = reqsOf(selected.id, lv);
-                  const why = isSenior ? blockReason(selected, lv) : 'x';
+                  const why = isSenior ? (lv === 'basic' || lv === 'advanced' ? blockReason(selected, lv) : null) : 'x';
                   return (
                     <div key={lv}>
-                      <p className="text-sm font-medium mb-1">{LEVEL_LABEL[lv]} level</p>
+                      {lv !== 'target' && <p className="text-sm font-medium mb-1">{LEVEL_LABEL[lv]} level</p>}
                       {list.length === 0 ? <p className="text-sm text-muted">No requirements set yet.</p> : (
-                        <ol className="list-decimal pl-5 text-sm text-fg-2 space-y-0.5">{list.map((x) => <li key={x.id} className="break-words">{x.text}</li>)}</ol>
+                        <ol className="text-sm text-fg-2 space-y-2">{list.map((x, i) => <li key={x.id} className="flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2"><span className="w-5 shrink-0 text-muted">{i + 1}.</span><span className="break-words">{x.text}</span></li>)}</ol>
                       )}
-                      {isSenior && !selected.officerVerified && (
+                      {isSenior && !selected.officerVerified && (lv === 'basic' || lv === 'advanced') && (
                         <div className="mt-3">
                           <button className="btn-primary" disabled={!!why || !selected.isActive} onClick={() => { reset(); setPropose({ awardId: selected.id, level: lv, ticked: [], note: '' }); }}>Propose {LEVEL_LABEL[lv]}</button>
                           {why && <p className="text-xs text-muted mt-1">{why}</p>}
@@ -309,13 +358,14 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
                   {proposals.map((x) => (
                     <li key={x.id} className="p-3 md:p-4 flex flex-wrap items-center gap-x-4 gap-y-1">
                       <div className="min-w-0 flex-1">
-                        <p className="font-medium break-words">{canManage ? `${x.fullName} · ` : ''}{x.awardName} · {LEVEL_LABEL[x.level as keyof typeof LEVEL_LABEL]}</p>
+                        <p className="font-medium break-words">{canManage && <><Link href={`/awards/${x.awardId}/member/${x.userId}`} className="underline decoration-dotted underline-offset-2 hover:text-violet-300">{x.fullName}</Link>{' · '}</>}{x.awardName}{(isPresidentsAward(x.awardName) || isFoundersAward(x.awardName)) ? '' : ` · ${LEVEL_LABEL[x.level as keyof typeof LEVEL_LABEL]}`}</p>
                         <p className="text-xs text-muted">{x.createdAt.slice(0, 10)}{x.note ? ` · ${x.note}` : ''}{x.decisionNote ? ` · ${x.decisionNote}` : ''}</p>
+                        {x.hasCertificate && <a href={`/awards/certificate/${x.id}`} target="_blank" rel="noopener" className="text-sm underline underline-offset-2 hover:text-violet-300">View certificate</a>}
                       </div>
-                      <FlagBadge>{x.status}</FlagBadge>
-                      {x.status === 'pending' && canManage && (
+                      <FlagBadge>{x.status === 'pending' ? (x.officerApprovedAt ? 'awaiting Captain' : 'awaiting officer') : x.status}</FlagBadge>
+                      {x.status === 'pending' && canManage && approver === (x.officerApprovedAt ? 'captain' : 'officer') && (
                         <>
-                          <button className="btn-primary" disabled={busy} onClick={() => decide(() => approveProposalAction(x.id, ''))}>Approve</button>
+                          <button className="btn-primary" disabled={busy} onClick={() => decide(() => approveProposalAction(x.id, ''))}>{approver === 'officer' ? 'Approve (step 1)' : 'Final approve'}</button>
                           <button className="btn-secondary" disabled={busy} onClick={() => { reset(); setRejectReason(''); setRejecting(x); }}>Reject</button>
                         </>
                       )}
@@ -356,6 +406,7 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
             </ul>
             {fields.requirementIds && <p className="text-sm text-red-300">{fields.requirementIds}</p>}
             <Field label="Note (optional)" name="note" value={propose.note} onChange={(v) => setPropose({ ...propose, note: v })} error={fields.note} maxLength={300} onPage />
+            <CertificateInput error={fields.certificate} onChange={(certificate) => setPropose((s) => s && { ...s, certificate })} />
           </div>
         )}
       </Dialog>
@@ -366,7 +417,7 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
         title="Reject proposal"
         danger
         pending={busy}
-        body={rejecting && <>Reject <strong>{rejecting.fullName}</strong>&apos;s proposal for <strong>{rejecting.awardName}</strong> ({LEVEL_LABEL[rejecting.level as keyof typeof LEVEL_LABEL]})?</>}
+        body={rejecting && <>Reject <strong>{rejecting.fullName}</strong>&apos;s proposal for <strong>{rejecting.awardName}</strong>{(isPresidentsAward(rejecting.awardName) || isFoundersAward(rejecting.awardName)) ? '' : ` (${LEVEL_LABEL[rejecting.level as keyof typeof LEVEL_LABEL]})`}?</>}
         footer={<>
           <button className="btn-secondary" disabled={busy} onClick={() => setRejecting(null)}>Cancel</button>
           <button className="btn-danger" disabled={busy} onClick={sendReject}><SubmitLabel pending={busy} idle="Reject" busy="Rejecting..." /></button>
@@ -388,9 +439,9 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
         {reqAward !== null && (
           <div className="flex flex-col gap-5">
             <ErrorBanner message={error} />
-            {(['basic', 'advanced'] as const).map((lv) => (
+            {levelsOf(awards.find((a) => a.id === reqAward)?.kind, awards.find((a) => a.id === reqAward)?.tiered).map((lv) => (
               <div key={lv}>
-                <p className="text-sm font-medium mb-2">{LEVEL_LABEL[lv]} level</p>
+                {lv !== 'target' && <p className="text-sm font-medium mb-2">{LEVEL_LABEL[lv]} level</p>}
                 <ul className="divide-y divide-line rounded-lg border border-line mb-2">
                   {reqsOf(reqAward, lv, false).map((x) => (
                     <li key={x.id} className={`flex items-center gap-2 px-3 py-2 ${x.isActive ? '' : 'opacity-50'}`}>
@@ -401,8 +452,8 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
                   {reqsOf(reqAward, lv, false).length === 0 && <li className="px-3 py-2 text-sm text-muted">None yet.</li>}
                 </ul>
                 <div className="flex gap-2">
-                  <input className="flex-1 rounded-lg border border-line bg-surface px-3 min-h-10" placeholder="New requirement" aria-label={`New ${lv} requirement`} maxLength={200} value={reqText[lv]} onChange={(e) => setReqText((t) => ({ ...t, [lv]: e.target.value }))} />
-                  <button className="btn-primary" disabled={busy || !reqText[lv].trim()} onClick={() => addRequirement(reqAward, lv)}>Add</button>
+                  <input className="flex-1 rounded-lg border border-line bg-surface px-3 min-h-10" placeholder="New requirement" aria-label={`New ${lv} requirement`} maxLength={200} value={reqText[lv] ?? ''} onChange={(e) => setReqText((t) => ({ ...t, [lv]: e.target.value }))} />
+                  <button className="btn-primary" disabled={busy || !(reqText[lv] ?? '').trim()} onClick={() => addRequirement(reqAward, lv)}>Add</button>
                 </div>
               </div>
             ))}
@@ -424,9 +475,10 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
           <div className="flex flex-col gap-4">
             <ErrorBanner message={error} />
             <Field label="Name" name="name" value={awardForm.name} onChange={(v) => setAwardForm({ ...awardForm, name: v })} error={fields.name} required maxLength={60} onPage />
-            <Select label="Category" name="category" value={awardForm.category} onChange={(v) => setAwardForm({ ...awardForm, category: v as AwardCategory })} options={AWARD_CATEGORIES.map((c) => ({ value: c, label: c === 'compulsory' ? CATEGORY_LABEL[c].title : `${CATEGORY_LABEL[c].title} · ${KIND_LABEL[kindFor(c)]}` }))} error={fields.category} required onPage />
+            <Select label="Category" name="category" value={awardForm.category} onChange={(v) => setAwardForm({ ...awardForm, category: v as AwardCategory })} options={cats.map((c) => ({ value: c, label: c === 'compulsory' ? CATEGORY_LABEL[c].title : `${CATEGORY_LABEL[c].title} · ${KIND_LABEL[kindFor(c)]}` }))} error={fields.category} required onPage />
             {awardForm.category === 'compulsory' && <Select label="Type" name="kind" value={awardForm.kind} onChange={(v) => setAwardForm({ ...awardForm, kind: v === 'target' ? 'target' : 'achievement' })} options={[...(awards.some((x) => x.kind === 'target' && x.id !== awardForm.id) ? [] : [{ value: 'target', label: 'Target Award (Basic only, only one)' }]), { value: 'achievement', label: 'Achievement Award (Basic + Advanced)' }]} error={fields.kind} required onPage />}
             {kindFor(awardForm.category, awardForm.kind) === 'achievement' && <Select label="Requirements" name="verified" value={awardForm.verified} onChange={(v) => setAwardForm({ ...awardForm, verified: v })} options={[{ value: 'no', label: 'Seniors propose, officers approve' }, { value: 'yes', label: 'Officers tick requirements (has a detail page)' }]} onPage />}
+            {kindFor(awardForm.category, awardForm.kind) === 'specialised' && <Select label="Levels" name="tiered" value={awardForm.tiered ? 'yes' : 'no'} onChange={(v) => setAwardForm({ ...awardForm, tiered: v === 'yes' })} options={[{ value: 'no', label: 'No levels' }, { value: 'yes', label: 'Bronze, Silver and Gold' }]} error={fields.tiered} onPage />}
             <Select label="Eligible section" name="sectionId" value={awardForm.sectionId} onChange={(v) => setAwardForm({ ...awardForm, sectionId: v })} options={[{ value: '', label: 'Any section (not officers)' }, ...sections.map((s) => ({ value: String(s.id), label: s.name }))]} error={fields.sectionId} onPage />
             <Field label="Description" name="description" value={awardForm.description} onChange={(v) => setAwardForm({ ...awardForm, description: v })} error={fields.description} textarea maxLength={300} onPage />
           </div>
@@ -446,9 +498,12 @@ export default function AwardsView({ awards, recipients, candidates, sections, r
         {giveForm && (
           <div className="flex flex-col gap-4">
             <ErrorBanner message={error} />
-            <Select label="Award" name="awardId" value={giveForm.awardId} onChange={(v) => setGiveForm({ ...giveForm, awardId: v, userIds: [] })} options={activeAwards.map((a) => ({ value: String(a.id), label: a.name }))} error={fields.awardId} required onPage />
+            <Select label="Award" name="awardId" value={giveForm.awardId} onChange={(v) => setGiveForm({ ...giveForm, awardId: v, userIds: [], level: awards.find((x) => String(x.id) === v)?.tiered ? 'bronze' : 'basic' })} options={activeAwards.map((a) => ({ value: String(a.id), label: a.name }))} error={fields.awardId} required onPage />
             {giveAwardObj?.kind === 'achievement' && (
               <Select label="Level" name="level" value={giveForm.level} onChange={(v) => setGiveForm({ ...giveForm, level: v })} options={[{ value: 'basic', label: 'Basic' }, { value: 'advanced', label: 'Advanced (needs Basic first)' }]} error={fields.level} required onPage />
+            )}
+            {giveAwardObj?.tiered && (
+              <Select label="Level" name="level" value={giveForm.level} onChange={(v) => setGiveForm({ ...giveForm, level: isTier(v) ? v : 'bronze' })} options={TIERS.map((t) => ({ value: t, label: TIER_LABEL[t] }))} error={fields.level} required onPage />
             )}
             {giveAwardObj?.kind === 'achievement' && <p className="text-xs text-muted -mt-2">Members must have earned the Target Award first.</p>}
             <Field label="Date" name="awardedOn" type="date" value={giveForm.awardedOn} onChange={(v) => setGiveForm({ ...giveForm, awardedOn: v })} error={fields.awardedOn} required onPage />

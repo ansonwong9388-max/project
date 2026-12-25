@@ -18,10 +18,10 @@ async function run(fn: () => Promise<unknown>): Promise<ActionResult> {
   }
 }
 
-export async function createAwardAction(input: { name: string; description: string; category: string; kind?: string; sectionId: number | null; officerVerified?: boolean }) {
+export async function createAwardAction(input: { name: string; description: string; category: string; kind?: string; sectionId: number | null; officerVerified?: boolean; tiered?: boolean; division?: string }) {
   return run(async () => svc.createAward(await requireUser(), input, await getRequestMeta()));
 }
-export async function updateAwardAction(id: number, input: { name?: string; description?: string; category?: string; kind?: string; sectionId?: number | null; officerVerified?: boolean; isActive?: boolean }) {
+export async function updateAwardAction(id: number, input: { name?: string; description?: string; category?: string; kind?: string; sectionId?: number | null; officerVerified?: boolean; tiered?: boolean; isActive?: boolean }) {
   return run(async () => svc.updateAward(await requireUser(), id, input, await getRequestMeta()));
 }
 export async function giveAwardAction(input: { awardId: number; userIds: string[]; awardedOn: string; note: string; level?: string }) {
@@ -41,8 +41,9 @@ export async function updateRequirementAction(id: number, input: { text?: string
 export async function setRequirementDoneAction(input: { userId: string; requirementId: number; done: boolean }) {
   return run(async () => prop.setRequirementDone(await requireUser(), input, await getRequestMeta()));
 }
-export async function proposeAwardAction(input: { awardId: number; level: string; requirementIds: number[]; note: string }) {
-  return run(async () => prop.proposeAward(await requireUser(), input, await getRequestMeta()));
+// 证书是档案，用 FormData 传
+export async function proposeAwardAction(input: { awardId: number; level: string; requirementIds: number[]; note: string }, upload?: FormData) {
+  return run(async () => prop.proposeAward(await requireUser(), { ...input, certificate: upload?.get('certificate') }, await getRequestMeta()));
 }
 export async function cancelProposalAction(id: string) {
   return run(async () => prop.cancelProposal(await requireUser(), id, await getRequestMeta()));

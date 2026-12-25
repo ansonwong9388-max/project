@@ -197,6 +197,34 @@
       "when": 1797386866325,
       "tag": "0027_awards_category",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797390000000,
+      "tag": "0028_award_tiers",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797395000000,
+      "tag": "0029_award_division",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797400000000,
+      "tag": "0030_award_proposal_officer_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797405000000,
+      "tag": "0031_award_proposal_certificate",
+      "breakpoints": true
     }
   ]
 }

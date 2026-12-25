@@ -2,11 +2,12 @@ import Link from 'next/link';
 import { eq } from 'drizzle-orm';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import { faArrowUpRightDots, faChevronRight, faClipboardCheck, faFlag, faMedal, faPlus, faRankingStar, faUsers } from '@fortawesome/free-solid-svg-icons';
+import { faArrowUpRightDots, faChevronRight, faAward, faBell, faClipboardCheck, faFlag, faMedal, faPlus, faRankingStar, faUsers } from '@fortawesome/free-solid-svg-icons';
 import { db } from '@/lib/db/client';
 import { platoons, ranks, sections, users } from '@/lib/db/schema';
 import { requireUser } from '@/lib/server/auth/session';
 import { can, memberScope } from '@/lib/server/authz';
+import { listReadyNotices, pendingProposalCount } from '@/lib/server/awards/proposals';
 import { pendingRequestCount } from '@/lib/server/access/service';
 import { platoonAttendanceToday } from '@/lib/server/attendance/service';
 import { scoreboard } from '@/lib/server/platoons/service';
@@ -32,15 +33,16 @@ function Stat({ href, icon, value, label, alert }: { href: string; icon: IconDef
 
 export default async function Dashboard() {
   const user = await requireUser();
-  const [canView, canCreate, canPromote, canScore, canAccess] = await Promise.all([
+  const [canView, canCreate, canPromote, canScore, canAccess, canAwards] = await Promise.all([
     can(user, 'users.view'),
     can(user, 'users.create'),
     can(user, 'users.change_rank'),
     can(user, 'platoons.score'),
     user.isCaptain || user.isSuperadmin ? Promise.resolve(true) : can(user, 'permissions.manage'),
+    can(user, 'awards.manage'),
   ]);
   const scope = canView || canPromote ? await memberScope(user) : null;
-  const [me, board, members, ageUp, pending, attendToday] = await Promise.all([
+  const [me, board, members, ageUp, pending, attendToday, awardProposals, notices] = await Promise.all([
     db
       .select({ section: sections.name, rank: ranks.name, platoonId: users.platoonId, platoon: platoons.name, platoonRole: users.platoonRole })
       .from(users)
@@ -54,6 +56,8 @@ export default async function Dashboard() {
     canPromote && scope ? ageUpCandidates(scope).then((a) => a.groups.reduce((n, g) => n + g.total, 0)) : null,
     canAccess ? pendingRequestCount(user) : 0,
     platoonAttendanceToday(user),
+    canAwards ? pendingProposalCount(user) : 0,
+    user.isSuperadmin ? [] : listReadyNotices(user.id),
   ]);
   const mine = me?.platoonId ? board.ranking.find((p) => p.id === me.platoonId) : undefined;
   const top = board.ranking.slice(0, 3);
@@ -80,12 +84,30 @@ export default async function Dashboard() {
         </div>
       </div>
 
-      {(members !== null || ageUp !== null || pending > 0) && (
+      {notices.length > 0 && (
+        <section aria-labelledby="dash-notices" className="space-y-3">
+          <h2 id="dash-notices" className="text-sm font-semibold uppercase tracking-wider text-muted">Notifications</h2>
+          <ul className="space-y-2">
+            {notices.map((n) => (
+              <li key={n.key}>
+                <Link href={n.href} className="card p-4 flex items-center gap-4 hover:bg-subtle transition-colors border-emerald-500/40">
+                  <span className="h-11 w-11 shrink-0 rounded-xl grid place-items-center bg-emerald-500/15 text-emerald-300"><FontAwesomeIcon icon={faBell} /></span>
+                  <span className="flex-1 min-w-0 text-sm break-words">{n.text}</span>
+                  <FontAwesomeIcon icon={faChevronRight} className="text-muted" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(members !== null || ageUp !== null || pending > 0 || awardProposals > 0) && (
         <section aria-labelledby="dash-overview" className="space-y-3">
           <h2 id="dash-overview" className="text-sm font-semibold uppercase tracking-wider text-muted">Overview</h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {members !== null && <Stat href="/users" icon={faUsers} value={members} label={members === 1 ? 'Active member' : 'Active members'} />}
             {ageUp !== null && <Stat href="/promotions" icon={faArrowUpRightDots} value={ageUp} label={`Due to move up by age in ${board.year}`} alert={ageUp > 0} />}
+            {awardProposals > 0 && <Stat href="/awards" icon={faAward} value={awardProposals} label="Award proposals waiting for approval" alert />}
             {pending > 0 && <Stat href="/maintenance/approvals" icon={faClipboardCheck} value={pending} label="Waiting for your confirmation" alert />}
           </div>
         </section>

@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   pgTable, pgEnum, uuid, text, boolean, timestamp, date, jsonb,
   integer, smallint, smallserial, primaryKey, unique, uniqueIndex, index,
-  foreignKey, check, type AnyPgColumn,
+  foreignKey, check, customType, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
 /*
@@ -392,12 +392,17 @@ export const awards = pgTable('awards', {
   category: text('category').default('interest').notNull(),
   // true = 有详情页：达标条件由军官为每位成员勾选，条件全部完成才能颁发（Target 永远是 true）
   officerVerified: boolean('officer_verified').default(false).notNull(),
+  // true = 专项奖分 Bronze / Silver / Gold 三级（例如 Scholastics），每级各有自己的条件
+  tiered: boolean('tiered').default(false).notNull(),
+  // senior / junior：奖项页按组别分开显示
+  division: text('division').default('senior').notNull(),
   sortOrder: smallint('sort_order').default(0).notNull(),
   isActive: boolean('is_active').default(true).notNull(),
   ...timestamps,
 }, (t) => [
   check('awards_kind_ck', sql`${t.kind} in ('target', 'achievement', 'specialised')`),
-  check('awards_category_ck', sql`${t.category} in ('service', 'special', 'compulsory', 'interest', 'adventure', 'community', 'physical')`),
+  check('awards_category_ck', sql`${t.category} in ('service', 'special', 'compulsory', 'interest', 'adventure', 'community', 'physical', 'level')`),
+  check('awards_division_ck', sql`${t.division} in ('senior', 'junior')`),
   uniqueIndex('awards_single_target_uq').on(t.kind).where(sql`${t.kind} = 'target'`),
   uniqueIndex('awards_name_lower_uq').on(sql`lower(${t.name})`),
 ]);
@@ -419,7 +424,7 @@ export const memberAwards = pgTable('member_awards', {
 }, (t) => [
   index('member_awards_user_idx').on(t.userId, t.awardedOn),
   index('member_awards_award_idx').on(t.awardId, t.awardedOn),
-  check('member_awards_level_ck', sql`${t.level} is null or ${t.level} in ('basic', 'advanced')`),
+  check('member_awards_level_ck', sql`${t.level} is null or ${t.level} in ('basic', 'advanced', 'bronze', 'silver', 'gold')`),
   check('member_awards_revoke_ck', sql`(${t.revokedAt} is null) = (${t.revokedBy} is null) and (${t.revokedAt} is null) = (${t.revokeReason} is null)`),
 ]);
 
@@ -434,7 +439,7 @@ export const awardRequirements = pgTable('award_requirements', {
   ...timestamps,
 }, (t) => [
   index('award_requirements_award_idx').on(t.awardId, t.level),
-  check('award_requirements_level_ck', sql`${t.level} in ('basic', 'advanced', 'target')`),
+  check('award_requirements_level_ck', sql`${t.level} in ('basic', 'advanced', 'target', 'bronze', 'silver', 'gold')`),
 ]);
 
 // Senior 自己提出的奖项申请（证明文件以后再做）。批准时才会写入 member_awards。
@@ -446,6 +451,9 @@ export const awardProposals = pgTable('award_proposals', {
   status: text('status').default('pending').notNull(), // pending | approved | rejected | cancelled
   requirementIds: jsonb('requirement_ids').$type<number[]>().default(sql`'[]'::jsonb`).notNull(),
   note: text('note'),
+  // 第一步：负责的军官（目前由 Superadmin 担任）先批准；第二步 Captain 批准后才真正颁发
+  officerApprovedBy: uuid('officer_approved_by').references(() => users.id, { onDelete: 'restrict' }),
+  officerApprovedAt: timestamp('officer_approved_at', { withTimezone: true }),
   decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'restrict' }),
   decidedAt: timestamp('decided_at', { withTimezone: true }),
   decisionNote: text('decision_note'),
@@ -457,6 +465,17 @@ export const awardProposals = pgTable('award_proposals', {
   uniqueIndex('award_proposals_pending_uq').on(t.userId, t.awardId, t.level).where(sql`${t.status} = 'pending'`),
   check('award_proposals_level_ck', sql`${t.level} in ('basic', 'advanced', 'target')`),
   check('award_proposals_status_ck', sql`${t.status} in ('pending', 'approved', 'rejected', 'cancelled')`),
+]);
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+
+// 申请附上的证书图片（PNG，选填）。另开一张表，查询申请清单时不会带出图片内容。
+export const awardProposalCertificates = pgTable('award_proposal_certificates', {
+  proposalId: uuid('proposal_id').primaryKey().references(() => awardProposals.id, { onDelete: 'restrict' }),
+  data: bytea('data').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  check('award_proposal_certificates_size_ck', sql`octet_length(${t.data}) <= 2097152`),
 ]);
 
 // 成员完成了哪些达标条件（Target Award 的条件由 Captain / Superadmin / 获委派军官勾选）。不删除：取消勾选 = done=false。
